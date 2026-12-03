@@ -76,6 +76,28 @@ function b64Bayt(bayt) {
   for (let i = 0; i < bayt.length; i += 0x8000) s += String.fromCharCode.apply(null, bayt.subarray(i, i + 0x8000));
   return btoa(s);
 }
+const ACIK_ANAHTAR = { kty: "RSA", n: "5CAYAgKHk6B07brdeC3HgTf8UR4J_eIFiO5by47S3yEEhRgRTRTzqObnKZ9dyj6rxAmWl7L918R2AeHCUtiUwDkLtbnYSaTHto8aAQqU7HTfHdq7S2uEF0Hv9CX0x7UXWsoq6r3VJDWs8teNb_j42AjuC0jCrj-oduc_LYVDI9VrF6_zFl_TDt20pro11RJOaumBVXmiZxkj_c-9_FC7_Omz7WoJcfK_9vzCpYfpC0bcGTCNSAC2qoYQK0M9Yx23ol8N_OorjztUOI16wPImyeOEQZHHcHQ61Uea-7JjK9ety_pTxFIroUOwz9W_ZAqhsJoYcIVx8Wgo9tE2Rg4TFQ", e: "AQAB", alg: "RS256", ext: true };
+const LISANS_EK_SURE = 7;
+function b64uBayt(m) {
+  const d = atob(m.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - m.length % 4) % 4));
+  return Uint8Array.from(d, c => c.charCodeAt(0));
+}
+/** İmzalı lisansı doğrular; geçerliyse içeriğini ({o: okul, u: veritabanı, b: bitiş}), değilse null döndürür. */
+async function lisansCoz(metin, u) {
+  try {
+    const [p, s] = String(metin).trim().split(".");
+    const k = await crypto.subtle.importKey("jwk", ACIK_ANAHTAR, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", k, b64uBayt(s), enc(p)))) return null;
+    const v = JSON.parse(new TextDecoder().decode(b64uBayt(p)));
+    if (String(v.u || "").replace(/\/+$/, "") !== String(u).replace(/\/+$/, "")) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v.b)) return null;
+    return v;
+  } catch (e) { return null; }
+}
+function lisansKalanGun(v, simdi) {
+  return Math.floor((new Date(v.b + "T23:59:59").getTime() - (simdi || Date.now())) / 86400000);
+}
+const lisansGecerli = (v, simdi) => !!v && lisansKalanGun(v, simdi) >= -LISANS_EK_SURE;
 //</kripto>
 
 const DB_SINIR = 10 * 1024 * 1024, PARCA = 600000, KAPI = 47800;
@@ -195,8 +217,46 @@ const GUNLER = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
 let tahtalar = {}, yoklama, onay = {};
 const secili = new Set();
 
-function panelGoster() {
+let lisans = null;
+async function panelGoster() {
   $("#rol").textContent = YEREL ? "Yönetici · okul ağı kipi" : "Yönetici";
+  icerik.innerHTML = `<div class="not">Yükleniyor…</div>`;
+  let ham = null;
+  try { ham = await api("lisans"); } catch (e) { icerik.innerHTML = `<div class="kart">Veritabanına ulaşılamadı. İnternet bağlantınızı kontrol edip sayfayı yenileyin.</div>`; return; }
+  lisans = ham ? await lisansCoz(ham, ayar.u) : null;
+  if (!lisansGecerli(lisans)) return lisansGoster(lisans);
+  panelCiz();
+}
+
+function lisansGoster(eski) {
+  clearInterval(yoklama);
+  $("#rol").textContent = "Lisans";
+  icerik.innerHTML = `
+    <div class="kart">
+      <div class="durum" style="font-size:20px;font-weight:700">${eski ? "Lisans süresi doldu" : "Lisans gerekli"}</div>
+      <p class="not">${eski ? `${kacis(eski.o || "")} lisansı ${kacis(eski.b)} tarihinde bitti. Lisans yenilenene kadar tahtalar kilitlenmez ve normal açılır.` : "ACB Tahta'yı kullanmak için okulunuza ait lisans kodunu girin."}</p>
+      <label>Okul kodunuz (lisans alırken bunu iletin)</label>
+      <input type="text" id="okulKodu" readonly value="${kacis(ayar.u)}">
+      <div style="margin-top:8px"><button class="ikincil" id="koduKopyala">Okul kodunu kopyala</button></div>
+      <label style="margin-top:16px">Lisans kodu</label>
+      <textarea id="lisansMetni" style="min-height:110px" placeholder="Size verilen lisans kodunu buraya yapıştırın"></textarea>
+      <div class="sira" style="margin-top:10px"><button id="lisansKaydet">Lisansı kaydet</button><button class="ikincil" id="lisansGeri">Geri dön</button></div>
+    </div>`;
+  $("#koduKopyala").onclick = () => kopyala(ayar.u);
+  $("#lisansGeri").onclick = () => panelGoster();
+  $("#lisansKaydet").onclick = async () => {
+    const m = $("#lisansMetni").value.trim();
+    const v = await lisansCoz(m, ayar.u);
+    if (!v) return bildir("Bu lisans kodu geçersiz ya da başka bir okula ait");
+    if (!lisansGecerli(v)) return bildir("Bu lisansın süresi dolmuş (" + v.b + ")");
+    try { await api("lisans", "PUT", m); } catch (e) { return bildir("Kaydedilemedi: " + e.message); }
+    try { tahtalar = (await api("tahta")) || {}; await komutGonder(Object.keys(tahtalar), "yenile", undefined, true); } catch (e) {}
+    bildir("Lisans kaydedildi");
+    panelGoster();
+  };
+}
+
+function panelCiz() {
   icerik.innerHTML = `
     <h2>Tahtalar</h2>
     <div class="sira" style="margin-bottom:10px"><button class="ikincil" id="hepSec">Tümünü seç</button><button class="ikincil" id="secimSil">Seçimi kaldır</button>
@@ -227,6 +287,7 @@ function panelGoster() {
       </div></div>
     </div>
     <p class="not" id="boyutNotu"></p>
+    <p class="not" id="lisansNotu"></p>
 
     <div class="ikili">
       <div><h2>Ders saatleri</h2><div class="kart">
@@ -250,6 +311,11 @@ function panelGoster() {
   $("#boyutNotu").innerHTML = YEREL
     ? "Okul ağı kipindesiniz: büyük dosyalar ve videolar doğrudan okul ağından gönderilir, boyut sınırı yoktur."
     : "İnternet üzerinden en fazla 10 MB dosya gönderilir. Daha büyük dosya ve videolar için okuldaki bilgisayarda <b>panel/index.html</b> dosyasını çift tıklayarak açın (kılavuzda “Okul ağı kipi”).";
+  const kalan = lisansKalanGun(lisans);
+  $("#lisansNotu").innerHTML = `Lisans: <b>${kacis(lisans.o || "")}</b> · bitiş ${kacis(lisans.b)}` +
+    (kalan < 0 ? ` · <b style="color:#ffb4ad">süresi doldu, ${LISANS_EK_SURE + kalan + 1} gün içinde yenileyin</b>` : kalan <= 30 ? ` · <b style="color:#ffd58a">${kalan} gün kaldı</b>` : "") +
+    ` · <a href="#" id="lisansDegis" style="color:var(--soluk)">lisans kodunu değiştir</a>`;
+  $("#lisansDegis").onclick = ev => { ev.preventDefault(); lisansGoster(null); };
   $("#gunler").innerHTML = GUNLER.map((g, i) => `<label><input type="checkbox" value="${i + 1}" ${i < 5 ? "checked" : ""}>${g}</label>`).join("");
   document.querySelectorAll("[data-toplu]").forEach(b => b.onclick = () => {
     const is = () => komutGonder(hedefler(), b.dataset.toplu);
@@ -314,7 +380,7 @@ function listeCiz() {
   if (!kimlikler.length) { liste.innerHTML = `<div class="not">Henüz tahta yok. Kurulum dosyasını indirip tahtalara kurun.</div>`; return; }
   liste.innerHTML = kimlikler.map(k => {
     const t = tahtalar[k], var_ = cevrimici(t);
-    const rozet = !var_ ? `<span class="rozet yok">Kapalı</span>` : t.durum.y ? `<span class="rozet yayin">Yayında</span>`
+    const rozet = !var_ ? `<span class="rozet yok">Kapalı</span>` : t.durum.l === false ? `<span class="rozet yok">Lisans bekliyor</span>` : t.durum.y ? `<span class="rozet yayin">Yayında</span>`
       : t.durum.k ? `<span class="rozet kilitli">Kilitli</span>` : `<span class="rozet acik">Açık</span>`;
     const sil = var_ ? "" : `<div style="margin-top:8px"><button class="ikincil" data-sil="${kacis(k)}" style="padding:5px 9px;font-size:13px">Listeden sil</button></div>`;
     return `<div class="kart tahta ${secili.has(k) ? "secili" : ""}" data-k="${kacis(k)}"><div class="isaret"></div><div class="ad">${kacis(adi(k))}</div>${rozet}${sil}</div>`;
@@ -497,7 +563,8 @@ function basla() {
     try { ayarYaz(b64coz(h.get("k"))); bildir("Bu cihaz tanımlandı"); } catch (e) { bildir("Bağlantı bozuk"); }
     history.replaceState(null, "", location.pathname);
   }
-  if (ayar && ayar.r === "y" && !ayar.p && !YEREL) { ayar.p = sayfaAdresi(); ayarYaz(ayar); }
+  // Panel yeni bir adrese taşındıysa (ör. kendi alan adı) bağlantılar ve kurulum dosyası yeni adresi kullansın
+  if (ayar && ayar.r === "y" && !YEREL && ayar.p !== sayfaAdresi()) { ayar.p = sayfaAdresi(); ayarYaz(ayar); }
   if (h.get("t") && h.get("n")) {
     if (!ayar) { icerik.innerHTML = `<div class="kart buyuk"><div class="simge">🔑</div><p class="not">Bu telefon henüz tanımlı değil. Önce okul yönetiminin gönderdiği bağlantıyı bu tarayıcıda açın, sonra karekodu yeniden okutun.</p></div>`; return; }
     history.replaceState(null, "", location.pathname);
