@@ -1,0 +1,33 @@
+{
+ "surum": "0.4.2",
+ "dosyalar": [
+  {
+   "ad": "ACB Tahta Kur.desktop",
+   "calisir": true
+  },
+  {
+   "ad": "acb_tahta_ekran.py",
+   "calisir": false
+  },
+  {
+   "ad": "acb_tahta_servis.py",
+   "calisir": false
+  },
+  {
+   "ad": "kaldir.sh",
+   "calisir": true
+  },
+  {
+   "ad": "kur-cift-tikla.sh",
+   "calisir": true
+  },
+  {
+   "ad": "kur.py",
+   "calisir": false
+  },
+  {
+   "ad": "kur.sh",
+   "calisir": true
+  }
+ ]
+}

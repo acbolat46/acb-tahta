@@ -117,8 +117,34 @@ function lisansKalanGun(v, simdi) {
   return Math.floor((new Date(v.b + "T23:59:59").getTime() - (simdi || Date.now())) / 86400000);
 }
 const lisansGecerli = (v, simdi) => !!v && lisansKalanGun(v, simdi) >= -LISANS_EK_SURE;
+const CRC_TABLO = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bayt) { let c = 0xFFFFFFFF; for (let i = 0; i < bayt.length; i++) c = CRC_TABLO[(c ^ bayt[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+/** dosyalar: [{ad, veri: Uint8Array, calisir: bool}] → ZIP (Uint8Array). Adlar UTF-8, izinler Unix biçiminde yazılır. */
+function zipYap(dosyalar, zaman) {
+  const d = zaman || new Date();
+  const saat = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const gun = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const parcalar = [], merkez = []; let konum = 0;
+  const u16 = n => [n & 255, (n >>> 8) & 255], u32 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+  for (const f of dosyalar) {
+    const ad = enc(f.ad), crc = crc32(f.veri), boy = f.veri.length;
+    const ortak = [].concat(u16(20), u16(0x0800), u16(0), u16(saat), u16(gun), u32(crc), u32(boy), u32(boy), u16(ad.length), u16(0));
+    const yerel = new Uint8Array([].concat(u32(0x04034b50), ortak));
+    parcalar.push(yerel, ad, f.veri);
+    const izin = ((f.calisir ? 0o100755 : 0o100644) << 16) >>> 0;
+    merkez.push(new Uint8Array([].concat(u32(0x02014b50), u16(0x031E), ortak, u16(0), u16(0), u16(0), u32(izin), u32(konum))), ad);
+    konum += yerel.length + ad.length + boy;
+  }
+  const merkezBoy = merkez.reduce((t, x) => t + x.length, 0);
+  const son = new Uint8Array([].concat(u32(0x06054b50), u16(0), u16(0), u16(dosyalar.length), u16(dosyalar.length), u32(merkezBoy), u32(konum), u16(0)));
+  const hepsi = parcalar.concat(merkez, [son]);
+  const cikti = new Uint8Array(hepsi.reduce((t, x) => t + x.length, 0));
+  let i = 0; for (const x of hepsi) { cikti.set(x, i); i += x.length; }
+  return cikti;
+}
 //</kripto>
 
+const ILETISIM = "acbtahta@gmail.com";
 const DB_SINIR = 10 * 1024 * 1024, PARCA = 600000, KAPI = 47800;
 const YEREL = location.protocol === "file:";
 const $ = s => document.querySelector(s);
@@ -256,14 +282,17 @@ function lisansGoster(eski) {
     <div class="kart">
       <div class="durum" style="font-size:20px;font-weight:700">${eski ? "Lisans süresi doldu" : "Lisans gerekli"}</div>
       <p class="not">${eski ? `${kacis(eski.o || "")} lisansı ${kacis(eski.b)} tarihinde bitti. Lisans yenilenene kadar tahtalar kilitlenmez ve normal açılır.` : "ACB Tahta'yı kullanmak için okulunuza ait lisans kodunu girin."}</p>
-      <label>Okul kodunuz (lisans alırken bunu iletin)</label>
+      <label>Okul kodunuz</label>
       <input type="text" id="okulKodu" readonly value="${kacis(ayar.u)}">
-      <div style="margin-top:8px"><button class="ikincil" id="koduKopyala">Okul kodunu kopyala</button></div>
+      <p class="not">Lisans almak için okul adınızı ve bu okul kodunu <b>${ILETISIM}</b> adresine gönderin.</p>
+      <div class="sira"><a id="lisansPosta" style="text-decoration:none"><button type="button">E-posta ile gönder</button></a><button class="ikincil" id="koduKopyala">Okul kodunu kopyala</button></div>
       <label style="margin-top:16px">Lisans kodu</label>
       <textarea id="lisansMetni" style="min-height:110px" placeholder="Size verilen lisans kodunu buraya yapıştırın"></textarea>
       <div class="sira" style="margin-top:10px"><button id="lisansKaydet">Lisansı kaydet</button><button class="ikincil" id="lisansGeri">Geri dön</button></div>
     </div>`;
   $("#koduKopyala").onclick = () => kopyala(ayar.u);
+  $("#lisansPosta").href = "mailto:" + ILETISIM + "?subject=" + encodeURIComponent("ACB Tahta lisans talebi") +
+    "&body=" + encodeURIComponent("Okul adı: \n\nOkul kodu: " + ayar.u + "\n");
   $("#lisansGeri").onclick = () => panelGoster();
   $("#lisansKaydet").onclick = async () => {
     const m = $("#lisansMetni").value.trim();
@@ -324,8 +353,10 @@ function panelCiz() {
         <p class="not">Ders saatleri tüm tahtalara uygulanır; internet kesilse de çalışır.</p>
       </div></div>
       <div><h2>Kurulum ve bağlantılar</h2><div class="kart">
-        <p class="not"><b>Tahta kurulum dosyası</b> — USB'ye, kur.sh ile aynı klasöre koyun. Kurulumlar bitince USB'den silin.</p>
-        <button class="ikincil" id="dosyaIndir">acb-tahta.json indir</button>
+        <p class="not"><b>Tahtalara kurulum</b> — düğmeye basın, inen ZIP dosyasını açın, içindeki <b>tahta</b> klasörünü USB belleğe kopyalayın. Başka bir şey eklemeniz gerekmez.</p>
+        <button id="paketIndir">Tahta kurulum paketini indir</button>
+        <p class="not">Paketin içinde okulunuza ait gizli anahtar vardır. Kurulumlar bitince USB'den ve bilgisayardan silin; kimseyle paylaşmayın.</p>
+        <p class="not"><a href="#" id="dosyaIndir" style="color:var(--soluk)">Yalnızca acb-tahta.json dosyasını indir</a></p>
         <p class="not" style="margin-top:16px"><b>Öğretmenleri tanımlama</b> — karekodu ekranda gösterin; öğretmenler telefon kamerasıyla bir kez okutsun. En kolay yol budur.</p>
         <button id="ogrKarekod">Öğretmen karekodunu göster</button>
         <p class="not">Yanınızda olmayan öğretmene bağlantı da gönderebilirsiniz; telefonunun kendi tarayıcısında (Safari/Chrome) açmalıdır.</p>
@@ -342,7 +373,7 @@ function panelCiz() {
   const kalan = lisansKalanGun(lisans);
   $("#lisansNotu").innerHTML = `Lisans: <b>${kacis(lisans.o || "")}</b> · bitiş ${kacis(lisans.b)}` +
     (kalan < 0 ? ` · <b style="color:#ffb4ad">süresi doldu, ${LISANS_EK_SURE + kalan + 1} gün içinde yenileyin</b>` : kalan <= 30 ? ` · <b style="color:#ffd58a">${kalan} gün kaldı</b>` : "") +
-    ` · <a href="#" id="lisansDegis" style="color:var(--soluk)">lisans kodunu değiştir</a>`;
+    ` · <a href="#" id="lisansDegis" style="color:var(--soluk)">lisans kodunu değiştir</a><br>Destek ve lisans: <a href="mailto:${ILETISIM}" style="color:var(--soluk)">${ILETISIM}</a>`;
   $("#lisansDegis").onclick = ev => { ev.preventDefault(); lisansGoster(null); };
   $("#gunler").innerHTML = GUNLER.map((g, i) => `<label><input type="checkbox" value="${i + 1}" ${i < 5 ? "checked" : ""}>${g}</label>`).join("");
   document.querySelectorAll("[data-toplu]").forEach(b => b.onclick = () => {
@@ -368,11 +399,25 @@ function panelCiz() {
   $("#gorselGonder").onclick = gorselGonder;
   $("#gorselKaldir").onclick = () => gorselYaz(null);
   $("#programKaydet").onclick = programKaydet;
-  $("#dosyaIndir").onclick = () => {
-    const veri = { u: ayar.u, d: ayar.d, p: panelAdresi(), ys: ayar.s, os: ayar.o };
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(veri)], { type: "application/json" }));
-    a.download = "acb-tahta.json"; a.click();
+  const okulDosyasi = () => JSON.stringify({ u: ayar.u, d: ayar.d, p: panelAdresi(), ys: ayar.s, os: ayar.o });
+  const indir = (blob, ad) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = ad; document.body.appendChild(a); a.click(); a.remove(); };
+  $("#dosyaIndir").onclick = ev => { ev.preventDefault(); indir(new Blob([okulDosyasi()], { type: "application/json" }), "acb-tahta.json"); };
+  $("#paketIndir").onclick = async () => {
+    if (YEREL) return bildir("Kurulum paketini panelin internet adresinden indirin", true);
+    try {
+      bildir("Paket hazırlanıyor…", true);
+      const taban = new URL("tahta/", location.href);
+      const liste = await (await fetch(new URL("liste.json", taban), { cache: "no-store" })).json();
+      const dosyalar = [];
+      for (const f of liste.dosyalar) {
+        const r = await fetch(new URL(encodeURIComponent(f.ad), taban), { cache: "no-store" });
+        if (!r.ok) throw new Error(f.ad + " indirilemedi");
+        dosyalar.push({ ad: "tahta/" + f.ad, veri: new Uint8Array(await r.arrayBuffer()), calisir: !!f.calisir });
+      }
+      dosyalar.push({ ad: "tahta/acb-tahta.json", veri: enc(okulDosyasi()), calisir: false });
+      indir(new Blob([zipYap(dosyalar)], { type: "application/zip" }), "ACB-Tahta-Kurulum-" + liste.surum + ".zip");
+      bildir("Paket indirildi (sürüm " + liste.surum + ")");
+    } catch (e) { bildir("Paket hazırlanamadı: kurulum dosyaları siteye yüklenmemiş olabilir. (" + e.message + ")", true); }
   };
   $("#ogrKopya").onclick = () => kopyala(ogretmenBaglantisi());
   $("#yonKopya").onclick = () => kopyala(panelAdresi() + "#k=" + b64(ayar));

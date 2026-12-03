@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+# ACB Tahta - kilit ekranı ve oturum yardımcısı (oturum açan kullanıcıyla çalışır; sır tutmaz)
+# Görevleri: kilit ekranını göstermek, duvar kâğıdını ayarlamak, gelen dosyayı masaüstüne koymak, video oynatmak.
+import os, re, json, socket, time, shutil, signal, subprocess
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gtk, Gdk, GLib, GdkPixbuf, Pango
+
+try:
+    import qrcode
+except ImportError:
+    qrcode = None
+
+SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
+ONBELLEK = os.path.join(os.path.expanduser("~"), ".cache", "acb-tahta")
+VIDEO_UZANTI = (".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".mpg", ".mpeg")
+
+CSS = b"""
+#kok { background-color: #10202e; }
+#kart { background-color: rgba(16, 32, 46, 0.90); border-radius: 18px; padding: 22px; }
+#baslik { color: #ffffff; font-weight: bold; }
+#saat { color: #9fb8cc; }
+#aciklama { color: #d6e2ec; }
+#girilen { color: #ffffff; font-weight: bold; letter-spacing: 12px; }
+#hata { color: #ff8a80; }
+#ag { color: #7f97aa; }
+#numara { background-color: #2f80c9; color: #ffffff; font-weight: bold; border-radius: 999px; padding: 4px 18px; }
+#adim { color: #ffffff; }
+button.tus { background-image: none; background-color: #1e3a52; color: #ffffff;
+             border: 1px solid #315a7c; border-radius: 12px; font-weight: bold; }
+button.tus:active { background-color: #2f6fa3; }
+"""
+
+
+def font(punto):
+    f = Pango.FontDescription()
+    f.set_size(int(punto * Pango.SCALE))
+    return f
+
+
+def masaustu():
+    try:
+        d = subprocess.check_output(["xdg-user-dir", "DESKTOP"], timeout=5).decode().strip()
+        if d and os.path.isdir(d):
+            return d
+    except Exception:
+        pass
+    ev = os.path.expanduser("~")
+    for ad in ("Masaüstü", "Desktop"):
+        if os.path.isdir(os.path.join(ev, ad)):
+            return os.path.join(ev, ad)
+    return ev
+
+
+def duvar_ayarla(yol):
+    """Duvar kâğıdını ayarlar (yol None ise varsayılana döner). GNOME, Cinnamon ve MATE denenir."""
+    semalar = (("org.gnome.desktop.background", ("picture-uri", "picture-uri-dark"), True),
+               ("org.cinnamon.desktop.background", ("picture-uri",), True),
+               ("org.mate.background", ("picture-filename",), False))
+    for sema, anahtarlar, uri in semalar:
+        for a in anahtarlar:
+            try:
+                if yol:
+                    komut = ["gsettings", "set", sema, a, ("file://" + yol) if uri else yol]
+                else:
+                    komut = ["gsettings", "reset", sema, a]
+                subprocess.call(komut, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            except Exception:
+                pass
+        if yol:
+            try:
+                subprocess.call(["gsettings", "set", sema, "picture-options", "zoom"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            except Exception:
+                pass
+
+
+def ekran_koruyucu_kilidini_kapat():
+    """Şifresiz açılış seçildiyse tahta boşta kalınca da şifre sormasın."""
+    if not os.path.exists("/opt/acb-tahta/sifresiz"):
+        return
+    for sema in ("org.gnome.desktop.screensaver", "org.cinnamon.desktop.screensaver", "org.mate.screensaver"):
+        try:
+            subprocess.call(["gsettings", "set", sema, "lock-enabled", "false"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        except Exception:
+            pass
+
+
+def oynatici_komutu(y):
+    """(komut, izlenebilir) döndürür. izlenebilir: süreç kapanınca yayın bitti sayılabilir mi."""
+    profil = f"/tmp/acb-tahta-yayin-{os.getuid()}"
+    if y.get("tur") == "dosya":
+        hedef = y["yol"]
+        video = True
+    else:
+        hedef = y.get("url", "")
+        m = re.search(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)([\w\-]{6,20})", hedef)
+        if m:
+            hedef = f"https://www.youtube.com/watch_popup?v={m.group(1)}&autoplay=1"
+        video = (not m) and hedef.split("?")[0].lower().endswith(VIDEO_UZANTI)
+    if video:
+        if shutil.which("mpv"):
+            return (["mpv", "--fs", "--ontop", "--no-osc", "--no-input-default-bindings", "--no-input-cursor",
+                     "--really-quiet", "--volume=100", hedef], True)
+        if shutil.which("vlc"):
+            return (["vlc", "--fullscreen", "--play-and-exit", "--no-video-title-show", hedef], True)
+        if y.get("tur") == "dosya":
+            return (["xdg-open", hedef], False)
+    for t in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
+        if shutil.which(t):
+            return ([t, "--kiosk", "--no-first-run", "--no-default-browser-check", "--disable-infobars",
+                     "--autoplay-policy=no-user-gesture-required", "--password-store=basic",
+                     "--user-data-dir=" + profil, hedef], True)
+    for t in ("firefox", "firefox-esr"):
+        if shutil.which(t):
+            os.makedirs(profil + "-ff", exist_ok=True)
+            return ([t, "--kiosk", "--new-instance", "--profile", profil + "-ff", hedef], True)
+    return (["xdg-open", hedef], False)
+
+
+class Ekran:
+    def __init__(self):
+        self.durum = {"k": True, "qr": "", "ad": "", "bekle": 0, "hata": "Servis bekleniyor…", "ag": False}
+        self.sok = None
+        self.tampon = b""
+        self.girilen = ""
+        self.matris = None
+        self.qr_metin = None
+        self.resim = None          # kilit ekranı görseli (pixbuf)
+        self.resim_s = None
+        self.tus_acik = False      # görselli kipte tuş takımı açık mı
+        self.yapilan = set()
+        self.yayin_id = None
+        self.oynatici = None
+        self.izlenebilir = False
+        self.yayin_basladi = 0
+        os.makedirs(ONBELLEK, exist_ok=True)
+        try:
+            with open(os.path.join(ONBELLEK, "duvar")) as f:
+                self.duvar_s = f.read().strip()
+        except Exception:
+            self.duvar_s = ""
+
+        ekran = Gdk.Screen.get_default()
+        saglayici = Gtk.CssProvider()
+        saglayici.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(ekran, saglayici, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        try:
+            g = Gdk.Display.get_default().get_primary_monitor().get_geometry()
+            self.gen, self.yuk = g.width, g.height
+        except Exception:
+            self.gen, self.yuk = 1920, 1080
+        b = self.b = self.yuk / 1080.0   # ölçek
+
+        w = self.pencere = Gtk.Window(title="ACB Tahta")
+        w.set_name("kok")
+        w.set_decorated(False)
+        w.set_deletable(False)
+        w.set_keep_above(True)
+        w.stick()
+        w.set_skip_taskbar_hint(True)
+        w.set_skip_pager_hint(True)
+        w.set_default_size(self.gen, self.yuk)
+        w.connect("delete-event", lambda *a: True)
+        w.connect("key-press-event", self.tus)
+
+        def etiket(ad, punto, metin=""):
+            e = Gtk.Label(label=metin)
+            e.set_name(ad)
+            e.override_font(font(punto * b))
+            e.set_line_wrap(True)
+            e.set_justify(Gtk.Justification.CENTER)
+            return e
+
+        katman = Gtk.Overlay()
+        self.arka = Gtk.DrawingArea()
+        self.arka.connect("draw", self.arka_ciz)
+        katman.add(self.arka)
+
+        kutu = self.kutu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(60 * b))
+        kutu.set_name("kart")
+
+        sol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(14 * b))
+        self.alan = Gtk.DrawingArea()
+        self.alan.set_halign(Gtk.Align.CENTER)
+        self.alan.connect("draw", self.ciz)
+        sol.pack_start(self.alan, False, False, 0)
+        self.e_okut = etiket("aciklama", 20, "Telefonunuzun kamerasıyla okutun")
+        sol.pack_start(self.e_okut, False, False, 0)
+        self.e_ag = etiket("ag", 13)
+        sol.pack_start(self.e_ag, False, False, 0)
+        self.d_kod = Gtk.Button(label="Kodla aç")
+        self.d_kod.get_style_context().add_class("tus")
+        self.d_kod.get_child().override_font(font(16 * b))
+        self.d_kod.set_can_focus(False)
+        self.d_kod.connect("clicked", self.tus_takimi_ac_kapa)
+        self.d_kod.set_no_show_all(True)
+        sol.pack_start(self.d_kod, False, False, 0)
+
+        sag = self.sag = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(12 * b))
+        self.e_baslik = etiket("baslik", 40)
+        self.e_saat = etiket("saat", 24)
+        self.e_girilen = etiket("girilen", 38, "______")
+        self.e_hata = etiket("hata", 18)
+        sag.pack_start(self.e_baslik, False, False, 0)
+        sag.pack_start(self.e_saat, False, False, 0)
+
+        # Tahtayı açmanın üç adımı: büyük numara + kısa cümle
+        self.adimlar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(18 * b))
+        self.adimlar.set_margin_top(int(20 * b))
+        for no, metin in enumerate(("Telefonunuzun kamerasını açın", "Kamerayı karekoda tutun", "Çıkan yazıya dokunun"), 1):
+            satir = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(18 * b))
+            numara = etiket("numara", 28, str(no))
+            numara.set_valign(Gtk.Align.CENTER)
+            yazi = etiket("adim", 26, metin)
+            yazi.set_justify(Gtk.Justification.LEFT)
+            yazi.set_halign(Gtk.Align.START)
+            satir.pack_start(numara, False, False, 0)
+            satir.pack_start(yazi, False, False, 0)
+            self.adimlar.pack_start(satir, False, False, 0)
+        sag.pack_start(self.adimlar, False, False, 0)
+
+        # Tuş takımı yalnızca "Kodla aç"a basılınca görünür
+        self.tus_kutusu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(12 * b))
+        self.tus_kutusu.pack_start(etiket("aciklama", 15, "Telefondaki 6 haneli kodu girin"), False, False, 0)
+        self.tus_kutusu.pack_start(self.e_girilen, False, False, 0)
+        izgara = Gtk.Grid(row_spacing=int(10 * b), column_spacing=int(10 * b))
+        izgara.set_halign(Gtk.Align.CENTER)
+        for i, t in enumerate(["1", "2", "3", "4", "5", "6", "7", "8", "9", "Sil", "0", "Tamam"]):
+            d = Gtk.Button(label=t)
+            d.get_style_context().add_class("tus")
+            d.set_size_request(int(116 * b), int(80 * b))
+            d.get_child().override_font(font(24 * b))
+            d.set_can_focus(False)
+            d.connect("clicked", self.tus_basildi, t)
+            izgara.attach(d, i % 3, i // 3, 1, 1)
+        self.tus_kutusu.pack_start(izgara, False, False, 0)
+        sag.pack_start(self.tus_kutusu, False, False, 0)
+        sag.pack_start(self.e_hata, False, False, 0)
+        sag.set_no_show_all(True)
+
+        kutu.pack_start(sol, False, False, 0)
+        kutu.pack_start(sag, False, False, 0)
+        katman.add_overlay(kutu)
+        w.add(katman)
+        katman.show_all()
+        for c in sag.get_children():
+            c.show_all()
+
+        self.uygula()
+        GLib.timeout_add(1000, self.saniye)
+        self.baglan()
+
+    # ---------- servis bağlantısı ----------
+    def baglan(self):
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(SOKET)
+            s.setblocking(False)
+            self.sok = s
+            self.tampon = b""
+            GLib.io_add_watch(s.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.oku)
+        except Exception:
+            self.sok = None
+
+    def koptu(self):
+        try:
+            self.sok.close()
+        except Exception:
+            pass
+        self.sok = None
+        # servis yoksa kilitli kal, yayını bırak
+        self.durum = dict(self.durum, k=True, yayin=None, isler=[], hata="Servis bekleniyor…")
+        self.uygula()
+
+    def oku(self, fd, kosul):
+        try:
+            veri = self.sok.recv(65536)
+        except BlockingIOError:
+            return True
+        except Exception:
+            veri = b""
+        if not veri:
+            self.koptu()
+            return False
+        self.tampon += veri
+        *satirlar, self.tampon = self.tampon.split(b"\n")
+        for satir in satirlar[-1:]:
+            try:
+                self.durum = json.loads(satir.decode())
+            except Exception:
+                continue
+            try:
+                self.uygula()
+            except Exception as h:
+                print("uygula hatası:", h, flush=True)
+        return True
+
+    def gonder(self, veri):
+        if self.sok:
+            try:
+                self.sok.sendall((json.dumps(veri) + "\n").encode())
+            except Exception:
+                self.koptu()
+
+    # ---------- görünüm ----------
+    def uygula(self):
+        d = self.durum
+        self.e_baslik.set_text(d.get("ad") or "ACB Tahta")
+        if d.get("bekle"):
+            self.e_hata.set_text(f"{d.get('hata', '')} — {d['bekle']} sn bekleyin")
+        else:
+            self.e_hata.set_text(d.get("hata", ""))
+        self.e_ag.set_text("" if d.get("ag") else "İnternet yok — kodla açılabilir")
+
+        metin = d.get("qr") or ""
+        if metin != self.qr_metin:
+            self.qr_metin = metin
+            self.matris = None
+            if qrcode and metin:
+                try:
+                    q = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_M)
+                    q.add_data(metin)
+                    q.make(fit=True)
+                    self.matris = q.get_matrix()
+                except Exception:
+                    self.matris = None
+            self.alan.queue_draw()
+
+        # kilit ekranı görseli
+        g = d.get("gorsel")
+        gs = g["s"] if g else None
+        if gs != self.resim_s:
+            self.resim_s = gs
+            self.resim = None
+            if g:
+                try:
+                    self.resim = GdkPixbuf.Pixbuf.new_from_file(g["yol"])
+                except Exception:
+                    self.resim = None
+            self.tus_acik = False
+            self.arka.queue_draw()
+        self.yerlesim()
+
+        # duvar kâğıdı
+        dv = d.get("duvar")
+        ds = dv["s"] if dv else ""
+        if "duvar" in d and ds != self.duvar_s:
+            duvar_ayarla(dv["yol"] if dv else None)
+            self.duvar_s = ds
+            try:
+                with open(os.path.join(ONBELLEK, "duvar"), "w") as f:
+                    f.write(ds)
+            except Exception:
+                pass
+
+        # masaüstüne konacak dosyalar
+        for is_ in d.get("isler") or []:
+            if is_.get("id") in self.yapilan:
+                continue
+            self.yapilan.add(is_.get("id"))
+            if is_.get("tur") == "dosya":
+                try:
+                    hedef = os.path.join(masaustu(), "ACB Gelenler")
+                    os.makedirs(hedef, exist_ok=True)
+                    shutil.copy(is_["yol"], os.path.join(hedef, os.path.basename(is_.get("ad") or "dosya")))
+                except Exception as h:
+                    print("dosya kopyalanamadı:", h, flush=True)
+            self.gonder({"bitti": is_.get("id")})
+
+        # video yayını
+        y = d.get("yayin")
+        yid = y["id"] if y else None
+        if yid != self.yayin_id:
+            self.oynatici_durdur()
+            self.yayin_id = yid
+            if y:
+                self.oynatici_baslat(y)
+
+        if d.get("k", True) and not y:
+            self.kilitle_goster()
+        else:
+            self.girilen = ""
+            self.yaz()
+            if self.tus_acik:
+                self.tus_acik = False      # bir sonraki kilitte yine üç adım görünsün
+                self.yerlesim()
+            self.klavye_birak()
+            self.pencere.hide()
+
+    def yerlesim(self):
+        """Görsel varsa karekod köşeye küçülür; yoksa ortada büyük durur."""
+        b = self.b
+        gorselli = self.resim is not None
+        boy = int((230 if gorselli else 460) * b)
+        self.alan.set_size_request(boy, boy)
+        self.e_okut.override_font(font((13 if gorselli else 20) * b))
+        if gorselli:
+            self.kutu.set_halign(Gtk.Align.END)
+            self.kutu.set_valign(Gtk.Align.END)
+            kenar = int(28 * b)
+        else:
+            self.kutu.set_halign(Gtk.Align.CENTER)
+            self.kutu.set_valign(Gtk.Align.CENTER)
+            kenar = 0
+        for ayarla in (self.kutu.set_margin_end, self.kutu.set_margin_bottom):
+            ayarla(kenar)
+        self.d_kod.set_visible(True)
+        self.d_kod.set_label("Tuşları gizle" if self.tus_acik else "İnternet yoksa: kodla aç")
+        self.sag.set_visible((not gorselli) or self.tus_acik)
+        self.adimlar.set_visible((not gorselli) and not self.tus_acik)
+        self.tus_kutusu.set_visible(self.tus_acik)
+
+    def tus_takimi_ac_kapa(self, *a):
+        self.tus_acik = not self.tus_acik
+        self.yerlesim()
+
+    def kilitle_goster(self):
+        w = self.pencere
+        w.show()
+        w.move(0, 0)
+        w.fullscreen()
+        w.set_keep_above(True)
+        w.present()
+        try:
+            koltuk = Gdk.Display.get_default().get_default_seat()
+            koltuk.grab(w.get_window(), Gdk.SeatCapabilities.KEYBOARD, True, None, None, None)
+        except Exception:
+            pass
+
+    def klavye_birak(self):
+        try:
+            Gdk.Display.get_default().get_default_seat().ungrab()
+        except Exception:
+            pass
+
+    def arka_ciz(self, alan, cr):
+        p = self.resim
+        if p is None:
+            return False
+        gen, yuk = alan.get_allocated_width(), alan.get_allocated_height()
+        oran = min(gen / float(p.get_width()), yuk / float(p.get_height()))   # kırpmadan sığdır
+        cr.save()
+        cr.translate((gen - p.get_width() * oran) / 2.0, (yuk - p.get_height() * oran) / 2.0)
+        cr.scale(oran, oran)
+        Gdk.cairo_set_source_pixbuf(cr, p, 0, 0)
+        cr.paint()
+        cr.restore()
+        return False
+
+    def ciz(self, alan, cr):
+        gen, yuk = alan.get_allocated_width(), alan.get_allocated_height()
+        cr.set_source_rgb(1, 1, 1)
+        cr.rectangle(0, 0, gen, yuk)
+        cr.fill()
+        m = self.matris
+        if not m:
+            return False
+        kare = min(gen, yuk) / float(len(m))
+        cr.set_source_rgb(0, 0, 0)
+        for y, satir in enumerate(m):
+            for x, dolu in enumerate(satir):
+                if dolu:
+                    cr.rectangle(x * kare, y * kare, kare + 0.5, kare + 0.5)
+        cr.fill()
+        return False
+
+    # ---------- kod girişi ----------
+    def yaz(self):
+        self.e_girilen.set_text(self.girilen + "_" * (6 - len(self.girilen)))
+
+    def rakam(self, t):
+        if t == "Sil":
+            self.girilen = self.girilen[:-1]
+        elif t == "Tamam":
+            if self.girilen:
+                self.gonder({"kod": self.girilen})
+                self.girilen = ""
+        elif len(self.girilen) < 6:
+            self.girilen += t
+            if len(self.girilen) == 6:
+                self.gonder({"kod": self.girilen})
+                self.girilen = ""
+        self.yaz()
+
+    def tus_basildi(self, dugme, t):
+        self.rakam(t)
+
+    def tus(self, w, olay):
+        ad = Gdk.keyval_name(olay.keyval) or ""
+        if ad.startswith("KP_"):
+            ad = ad[3:]
+        if ad in list("0123456789"):
+            self.rakam(ad)
+        elif ad == "BackSpace":
+            self.rakam("Sil")
+        elif ad in ("Return", "Enter"):
+            self.rakam("Tamam")
+        return True   # diğer bütün tuşları yut
+
+    # ---------- video ----------
+    def oynatici_baslat(self, y):
+        try:
+            komut, self.izlenebilir = oynatici_komutu(y)
+            self.oynatici = subprocess.Popen(komut, start_new_session=True,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.yayin_basladi = time.time()
+        except Exception as h:
+            print("oynatıcı başlatılamadı:", h, flush=True)
+            self.oynatici = None
+            self.gonder({"yayin_bitti": y.get("id")})
+
+    def oynatici_durdur(self):
+        p, self.oynatici = self.oynatici, None
+        if p is None:
+            return
+        try:
+            os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+        except Exception:
+            pass
+        try:
+            p.wait(timeout=2)
+        except Exception:
+            try:
+                os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+            except Exception:
+                pass
+
+    def saniye(self):
+        self.e_saat.set_text(time.strftime("%H:%M"))
+        if self.sok is None:
+            self.baglan()
+        if self.oynatici is not None and self.izlenebilir and self.oynatici.poll() is not None:
+            # video bitti ya da biri kapattı: servise haber ver, kilit geri gelsin
+            self.oynatici = None
+            self.gonder({"yayin_bitti": self.yayin_id})
+        if self.durum.get("k", True) and not self.durum.get("yayin"):
+            self.kilitle_goster()   # başka pencere öne geçtiyse geri al
+        return True
+
+
+if __name__ == "__main__":
+    ekran_koruyucu_kilidini_kapat()
+    Ekran()
+    Gtk.main()

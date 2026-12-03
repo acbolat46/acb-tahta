@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=ACB Tahta Kur
+Comment=ACB Tahta'yı bu tahtaya kurar
+Exec=sh -c 'bash "$(dirname "$1")/kur-cift-tikla.sh"' sh %k
+Icon=system-software-install
+Terminal=true

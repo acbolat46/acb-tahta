@@ -168,17 +168,17 @@
   <ol class="adim">
     <li><b class="bas"><a href="https://github.com/signup" target="_blank" rel="noopener">github.com/signup</a> adresinden ücretsiz hesap açın.</b></li>
     <li><b class="bas">Sağ üstte + → New repository → ad: <span class="kod">acb-tahta</span> → Public → Create repository.</b></li>
-    <li><b class="bas">Mavi kutudaki “uploading an existing file” yazısına tıklayın.</b><small>Paketteki <span class="kod">panel/index.html</span> dosyasını sürükleyin, Commit changes'e basın.</small></li>
+    <li><b class="bas">Mavi kutudaki “uploading an existing file” yazısına tıklayın.</b><small>Paketteki <span class="kod">siteye-yuklenecekler</span> klasörünün içindekileri sürükleyin, Commit changes'e basın.</small></li>
     <li><b class="bas">Settings → Pages → Branch: <span class="kod">main</span>, klasör: <span class="kod">/ (root)</span> → Save.</b><small>1–2 dakika sonra panel adresiniz hazırdır: <span class="kod">https://KULLANICIADINIZ.github.io/acb-tahta/</span></small></li>
   </ol>
 
   <h3><span class="etiket bir">Bir kez · 3</span> Okulu oluşturun</h3>
   <ol class="adim">
     <li><b class="bas">Panel adresini açın, Firebase adresini yapıştırın, “Okulu oluştur”a basın.</b></li>
-    <li><b class="bas">“Lisans gerekli” ekranındaki okul kodunu kopyalayıp ACB Tahta'ya iletin.</b><small>Size gönderilen lisans kodunu aynı ekrandaki kutuya yapıştırın, “Lisansı kaydet”e basın. Panel açılır.</small></li>
+    <li><b class="bas">“Lisans gerekli” ekranındaki okul kodunu kopyalayıp <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine gönderin.</b><small>Size gönderilen lisans kodunu aynı ekrandaki kutuya yapıştırın, “Lisansı kaydet”e basın. Panel açılır.</small></li>
     <li><b class="bas">“Yönetici bağlantısını kopyala”ya basın ve bağlantıyı güvenli bir yere kaydedin.</b><small>Bu bağlantı bütün tahtaların anahtarıdır. Kimseyle paylaşmayın.</small></li>
     <li><b class="bas">Aynı bağlantıyı telefonunuzda Chrome ya da Safari ile açın.</b><small>Telefonunuz da yönetici olur. Okuldaki bilgisayarda da aynısını yapın.</small></li>
-    <li><b class="bas">“acb-tahta.json indir”e basın; dosyayı USB'deki <span class="kod">tahta</span> klasörünün içine koyun.</b><small>Ardından <a href="#tahta">Tahtaya kurulum</a> bölümüne geçin.</small></li>
+    <li><b class="bas">“Diğer işlemler” → “Tahta kurulum paketini indir”e basın.</b><small>İnen ZIP dosyasını açın, içindeki <span class="kod">tahta</span> klasörünü USB belleğe kopyalayın. Başka bir şey eklemeniz gerekmez. Ardından <a href="#tahta">Tahtaya kurulum</a> bölümüne geçin.</small></li>
     <li><b class="bas">“Diğer işlemler” → “Öğretmen karekodunu göster”e basın; öğretmenler telefonlarıyla bir kez okutsun.</b><small>Karekod tahtaları açma yetkisi verir: duvara asmayın, toplantıdan sonra kapatın. Yanınızda olmayan öğretmene “Öğretmen bağlantısını kopyala” ile bağlantı gönderebilirsiniz.</small></li>
   </ol>
 
@@ -213,7 +213,7 @@
 
   <div class="kutu bilgi"><b>Hangi hesapla kurulur?</b>Tahtada yönetici ve öğretmen diye iki hesap varsa kurulumu <b>yönetici hesabıyla oturum açıp</b> yapın. Kurulum bittikten sonra tahta öğretmen hesabıyla açılır.</div>
 
-  <div class="kutu bilgi"><b>Yanınızda olması gerekenler</b>İçinde <span class="kod">tahta</span> klasörü bulunan USB bellek · klasörün içinde <span class="kod">acb-tahta.json</span> dosyası · tahtanın yönetici parolası · tahtada internet. USB klavye işinizi kolaylaştırır.</div>
+  <div class="kutu bilgi"><b>Yanınızda olması gerekenler</b>Panelden indirdiğiniz kurulum paketindeki <span class="kod">tahta</span> klasörünü taşıyan USB bellek · tahtanın yönetici parolası · tahtada internet. USB klavye işinizi kolaylaştırır.</div>
 
   <h3>Kurulum</h3>
   <ol class="adim">
@@ -242,7 +242,7 @@
 
   <div class="kutu uyari"><b>Tahta şifresini değiştirin</b>Şifre artık açılışta sorulmaz ama yönetici işlemleri için geçerlidir. Öğrenciler eski şifreyi biliyorsa yenisini belirleyin ve yalnızca yönetici bilsin. Öğretmenlerin şifreye ihtiyacı kalmaz.</div>
 
-  <div class="kutu uyari"><b>Bütün tahtalar bitince</b>USB'deki <span class="kod">acb-tahta.json</span> dosyasını silin. Tahtaların BIOS'una parola koyup USB'den açılışı kapatmanız, kilidin atlatılmasını zorlaştırır.</div>
+  <div class="kutu uyari"><b>Bütün tahtalar bitince</b>USB'deki <span class="kod">tahta</span> klasörünü ve bilgisayara inen kurulum paketini silin; içinde okulunuzun gizli anahtarı vardır. Tahtaların BIOS'una parola koyup USB'den açılışı kapatmanız, kilidin atlatılmasını zorlaştırır.</div>
 
   <h3>Bakım</h3>
   <table>
@@ -258,7 +258,7 @@
 <!-- ================= SORUN ÇÖZME ================= -->
 <section id="sorun">
   <h2>Sorun çözme</h2>
-  <p class="giris">Sık karşılaşılan durumlar ve çözümleri.</p>
+  <p class="giris">Sık karşılaşılan durumlar ve çözümleri. Burada bulamadığınız bir sorun için ekran görüntüsüyle birlikte <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p>
 
   <h3>Öğretmen</h3>
   <details><summary>Karekodu okuttum, tahta açılmadı</summary>
@@ -274,7 +274,7 @@
     <li>Kurulumdan sonra tahta yeniden başlatıldı mı?</li>
     <li>Hiçbir tahta görünmüyorsa okul ağı veritabanı adresini engelliyor olabilir.</li></ul></details>
   <details><summary>Panel “Lisans gerekli” ya da “Lisans süresi doldu” diyor</summary>
-    <p>Ekrandaki okul kodunu ACB Tahta'ya iletip yeni lisans kodu isteyin, kutuya yapıştırıp kaydedin. Lisans yokken tahtalar kilitlenmez, normal açılır; yeni lisans girilince her şey kaldığı yerden sürer.</p></details>
+    <p>Ekrandaki okul kodunu <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine gönderip yeni lisans kodu isteyin, kutuya yapıştırıp kaydedin. Lisans yokken tahtalar kilitlenmez, normal açılır; yeni lisans girilince her şey kaldığı yerden sürer.</p></details>
   <details><summary>“Bu lisans kodu geçersiz ya da başka bir okula ait”</summary>
     <p>Lisans yalnızca verildiği okulun veritabanında geçer. Kodu eksiksiz kopyaladığınızdan ve lisansı alırken doğru okul kodunu ilettiğinizden emin olun.</p></details>
   <details><summary>Panel “Veritabanına yazılamadı” diyor</summary>
@@ -292,14 +292,14 @@
   <details><summary>Tahta hâlâ açılışta şifre soruyor</summary>
     <p>Kurulumda şifre sorusuna <span class="kod">E</span> denmemiş ya da tahtanın oturum açma ekranı tanınmamış olabilir. Kurulum simgesini yeniden çalıştırıp <span class="kod">E</span> yazın; sonunda “Açılışta şifre sorulmayacak” satırını görmelisiniz.</p></details>
   <details><summary>Kurulum “acb-tahta.json bulunamadı” diyor</summary>
-    <p>Panelden indirdiğiniz <span class="kod">acb-tahta.json</span> dosyası, kurulum simgesiyle aynı klasörde olmalı.</p></details>
+    <p>Paneldeki “Tahta kurulum paketini indir” düğmesinden inen ZIP'in içindeki <span class="kod">tahta</span> klasörünü olduğu gibi kullanın; ayar dosyası onun içindedir.</p></details>
   <details><summary>Kurulum sırasında paketler inmiyor</summary>
     <p>Tahtanın interneti olmalı. Tarayıcıdan bir sayfa açılabildiğini görüp kurulumu yeniden çalıştırın.</p></details>
 </section>
 
 </div></main>
 
-<footer>ACB Tahta kılavuzu · Bu sayfada gizli bilgi yoktur, herkesle paylaşılabilir.</footer>
+<footer>ACB Tahta · Lisans ve destek: <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a><br>Bu sayfada gizli bilgi yoktur, herkesle paylaşılabilir.</footer>
 
 <script>
   var bolumler = ["giris", "ogretmen", "yonetici", "tahta", "sorun"];
