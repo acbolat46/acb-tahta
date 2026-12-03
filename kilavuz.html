@@ -109,11 +109,12 @@
 
   <h3><span class="etiket bir">Bir kez</span> Telefonunuzu tanımlayın</h3>
   <ol class="adim">
-    <li><b class="bas">Okul yöneticisinin gönderdiği bağlantıya dokunun.</b><small>Bağlantı size WhatsApp ya da mesajla gelir.</small></li>
-    <li><b class="bas">Sayfa telefonun kendi tarayıcısında açılmalı: Chrome ya da Safari.</b>
-      <small>WhatsApp içinde açıldıysa sağ üstteki <b>⋮</b> (iPhone'da <b>⋯</b> ya da pusula simgesi) düğmesine dokunup <b>Tarayıcıda aç</b>'ı seçin.</small></li>
-    <li><b class="bas">Ekranda “Hazır” yazısını görünce işlem tamamdır.</b><small>Sayfayı kapatabilirsiniz. Bir daha yapmanız gerekmez.</small></li>
+    <li><b class="bas">Okul yöneticisi ekranda bir karekod gösterir.</b><small>Genellikle öğretmenler odasında, toplantıda.</small></li>
+    <li><b class="bas">Telefonunuzun kamerasını açıp o karekoda tutun.</b></li>
+    <li><b class="bas">Ekranda çıkan yazıya dokunun. “Hazır” yazısını görünce işlem tamamdır.</b><small>Sayfayı kapatabilirsiniz. Bir daha yapmanız gerekmez.</small></li>
   </ol>
+  <details><summary>Karekod yerine size bağlantı gönderildiyse</summary>
+    <p>Bağlantı telefonun kendi tarayıcısında açılmalıdır: Chrome ya da Safari. WhatsApp içinde açıldıysa sağ üstteki <b>⋮</b> (iPhone'da <b>⋯</b> ya da pusula simgesi) düğmesine dokunup <b>Tarayıcıda aç</b>'ı seçin. “Hazır” yazısını görünce tamamdır.</p></details>
 
   <h3><span class="etiket her">Her derste</span> Tahtayı açın</h3>
   <ol class="adim">
@@ -127,7 +128,7 @@
   <h3>Tahta açılmadıysa</h3>
   <ol class="adim">
     <li><b class="bas">Telefondaki sayfada 6 haneli bir kod çıkar.</b></li>
-    <li><b class="bas">Tahtada <span class="kod">Kodla aç</span> düğmesine dokunun, kodu tuşlayın.</b><small>Bu yol, tahtanın interneti kesikken de çalışır.</small></li>
+    <li><b class="bas">Tahtada <span class="kod">İnternet yoksa: kodla aç</span> düğmesine dokunun, kodu tuşlayın.</b><small>Bu yol, tahtanın interneti kesikken de çalışır.</small></li>
   </ol>
 
   <h3>Sık karşılaşılanlar</h3>
@@ -178,7 +179,7 @@
     <li><b class="bas">“Yönetici bağlantısını kopyala”ya basın ve bağlantıyı güvenli bir yere kaydedin.</b><small>Bu bağlantı bütün tahtaların anahtarıdır. Kimseyle paylaşmayın.</small></li>
     <li><b class="bas">Aynı bağlantıyı telefonunuzda Chrome ya da Safari ile açın.</b><small>Telefonunuz da yönetici olur. Okuldaki bilgisayarda da aynısını yapın.</small></li>
     <li><b class="bas">“acb-tahta.json indir”e basın; dosyayı USB'deki <span class="kod">tahta</span> klasörünün içine koyun.</b><small>Ardından <a href="#tahta">Tahtaya kurulum</a> bölümüne geçin.</small></li>
-    <li><b class="bas">“Öğretmen bağlantısını kopyala”ya basıp öğretmenlere gönderin.</b><small>Yanında bu kılavuzun <a href="#ogretmen">Öğretmen</a> bölümünün adresini de gönderebilirsiniz.</small></li>
+    <li><b class="bas">“Diğer işlemler” → “Öğretmen karekodunu göster”e basın; öğretmenler telefonlarıyla bir kez okutsun.</b><small>Karekod tahtaları açma yetkisi verir: duvara asmayın, toplantıdan sonra kapatın. Yanınızda olmayan öğretmene “Öğretmen bağlantısını kopyala” ile bağlantı gönderebilirsiniz.</small></li>
   </ol>
 
   <div class="kutu uyari"><b>Yönetici bağlantısını yedekleyin</b>Yönetici yetkisi tarayıcıda saklanır. Tarayıcı verilerini silerseniz ve bağlantı elinizde yoksa paneli kaybedersiniz.</div>
@@ -186,8 +187,9 @@
   <h3><span class="etiket her">Her gün</span> Paneli kullanma</h3>
   <table>
     <tr><th>Yapmak istediğiniz</th><th>Nasıl</th></tr>
-    <tr><td><b>Tahta seçmek</b></td><td>Tahta kutusuna dokunun; mavi çerçeve seçili demektir. Hiçbiri seçili değilse işlem <b>bütün tahtalara</b> gider.</td></tr>
-    <tr><td><b>Kilitlemek, açmak, kapatmak</b></td><td>Listenin altındaki <span class="kod">Kilitle</span>, <span class="kod">Aç</span>, <span class="kod">Kapat</span> düğmeleri. Kapat, iki kez dokunmanızı ister.</td></tr>
+    <tr><td><b>Bütün tahtaları kilitlemek, açmak, kapatmak</b></td><td>Ana ekrandaki üç büyük düğme: <span class="kod">Hepsini kilitle</span>, <span class="kod">Hepsini aç</span>, <span class="kod">Hepsini kapat</span>. Kapat, iki kez dokunmanızı ister.</td></tr>
+    <tr><td><b>Tek bir sınıf</b></td><td>Önce o tahtanın kutusuna dokunun (mavi çerçeve seçili demektir), sonra düğmeye basın. Düğmeler “Seçilileri …” olur.</td></tr>
+    <tr><td><b>Diğer işlemler</b></td><td>Aşağıdaki her şey ana ekrandaki <span class="kod">Diğer işlemler</span> düğmesinin altındadır.</td></tr>
     <tr><td><b>Ders saatleri</b></td><td>Her satıra bir ders yazın: <span class="kod">08:30-09:10</span>. “Her ders bitiminde kilitle”yi işaretleyin, kaydedin.</td></tr>
     <tr><td><b>Görsel göstermek</b></td><td>Görseli seçin; <span class="kod">Kilit ekranı</span>, <span class="kod">Duvar kâğıdı</span> ya da <span class="kod">İkisi de</span>'yi işaretleyin, gönderin. İkisine ayrı görsel için iki kez gönderin.</td></tr>
     <tr><td><b>Dosya göndermek</b></td><td>Dosyayı seçin, gönderin. Tahtanın masaüstündeki <span class="kod">ACB Gelenler</span> klasörüne iner; dersi kesmez.</td></tr>
