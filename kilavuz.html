@@ -174,6 +174,7 @@
   <h3><span class="etiket bir">Bir kez · 3</span> Okulu oluşturun</h3>
   <ol class="adim">
     <li><b class="bas">Panel adresini açın, Firebase adresini yapıştırın, “Okulu oluştur”a basın.</b></li>
+    <li><b class="bas">“Lisans gerekli” ekranındaki okul kodunu kopyalayıp ACB Tahta'ya iletin.</b><small>Size gönderilen lisans kodunu aynı ekrandaki kutuya yapıştırın, “Lisansı kaydet”e basın. Panel açılır.</small></li>
     <li><b class="bas">“Yönetici bağlantısını kopyala”ya basın ve bağlantıyı güvenli bir yere kaydedin.</b><small>Bu bağlantı bütün tahtaların anahtarıdır. Kimseyle paylaşmayın.</small></li>
     <li><b class="bas">Aynı bağlantıyı telefonunuzda Chrome ya da Safari ile açın.</b><small>Telefonunuz da yönetici olur. Okuldaki bilgisayarda da aynısını yapın.</small></li>
     <li><b class="bas">“acb-tahta.json indir”e basın; dosyayı USB'deki <span class="kod">tahta</span> klasörünün içine koyun.</b><small>Ardından <a href="#tahta">Tahtaya kurulum</a> bölümüne geçin.</small></li>
@@ -208,6 +209,8 @@
   <h2>Tahtaya kurulum</h2>
   <p class="giris">Pardus ETAP 23 yüklü her tahtada bir kez yapılır; tahta başına yaklaşık 5 dakika sürer. Önce tek tahtada deneyin.</p>
 
+  <div class="kutu bilgi"><b>Hangi hesapla kurulur?</b>Tahtada yönetici ve öğretmen diye iki hesap varsa kurulumu <b>yönetici hesabıyla oturum açıp</b> yapın. Kurulum bittikten sonra tahta öğretmen hesabıyla açılır.</div>
+
   <div class="kutu bilgi"><b>Yanınızda olması gerekenler</b>İçinde <span class="kod">tahta</span> klasörü bulunan USB bellek · klasörün içinde <span class="kod">acb-tahta.json</span> dosyası · tahtanın yönetici parolası · tahtada internet. USB klavye işinizi kolaylaştırır.</div>
 
   <h3>Kurulum</h3>
@@ -216,6 +219,8 @@
     <li><b class="bas">Klasörü açın, <span class="kod">ACB Tahta Kur</span> simgesine çift tıklayın.</b><small>“Güvenilmeyen uygulama” diye sorarsa <b>Güven ve başlat</b>'ı seçin.</small></li>
     <li><b class="bas">Açılan pencerede yönetici parolasını yazıp Enter'a basın.</b><small>Yazarken ekranda hiçbir şey görünmez; bu olağandır.</small></li>
     <li><b class="bas">Tahtanın adını yazın: örneğin <span class="kod">5-A</span>.</b><small>Bu ad panelde görünür.</small></li>
+    <li><b class="bas">“Kilit ekranı hangi hesapta çalışsın?” sorusunda öğretmen hesabını seçin.</b><small>Hesaplar numaralı listelenir. Öğretmen hesabı çoğu zaman hazır seçili gelir; Enter'a basmak yeter. Yönetici hesabında kilit ekranı çıkmaz.</small></li>
+    <li><b class="bas">“… hesabı açılışta şifre sormadan açılsın mı?” sorusuna <span class="kod">E</span> yazın.</b><small>Tahta artık şifre sormadan öğretmen hesabıyla açılır; doğrudan karekodlu kilit ekranı gelir.</small></li>
     <li><b class="bas">“ACB Tahta kuruldu” yazısını görünce tahtayı yeniden başlatın.</b></li>
     <li><b class="bas">Masaüstündeki <span class="kod">tahta</span> klasörünü silin.</b><small>İçinde gizli anahtar vardır; tahtada kalmamalı.</small></li>
   </ol>
@@ -227,11 +232,13 @@
 
   <h3>Kurulumdan sonra kontrol</h3>
   <table>
-    <tr><td>✅</td><td>Tahta açılınca tam ekran kilit ve karekod geliyor.</td></tr>
+    <tr><td>✅</td><td>Tahta şifre sormadan açılıyor; tam ekran kilit ve karekod geliyor.</td></tr>
     <tr><td>✅</td><td>Panelde tahta adı “Kilitli” olarak görünüyor.</td></tr>
     <tr><td>✅</td><td>Panelden <b>Aç</b>'a basınca tahta 1–2 saniyede açılıyor.</td></tr>
     <tr><td>✅</td><td>Telefonla karekod okutunca tahta açılıyor.</td></tr>
   </table>
+
+  <div class="kutu uyari"><b>Tahta şifresini değiştirin</b>Şifre artık açılışta sorulmaz ama yönetici işlemleri için geçerlidir. Öğrenciler eski şifreyi biliyorsa yenisini belirleyin ve yalnızca yönetici bilsin. Öğretmenlerin şifreye ihtiyacı kalmaz.</div>
 
   <div class="kutu uyari"><b>Bütün tahtalar bitince</b>USB'deki <span class="kod">acb-tahta.json</span> dosyasını silin. Tahtaların BIOS'una parola koyup USB'den açılışı kapatmanız, kilidin atlatılmasını zorlaştırır.</div>
 
@@ -239,6 +246,8 @@
   <table>
     <tr><th>İş</th><th>Nasıl</th></tr>
     <tr><td><b>Yeni sürüme güncelleme</b></td><td>Yeni <span class="kod">tahta</span> klasöründeki kurulum simgesini çalıştırın. Klasörde <span class="kod">acb-tahta.json</span> yoksa mevcut ayarlar korunur.</td></tr>
+    <tr><td><b>Yönetici hesabına geçme</b></td><td>Tahtayı açın (panelden ya da karekodla), öğretmen oturumunu kapatın, giriş ekranında yönetici hesabını seçip şifresini yazın. Yönetici hesabında kilit ekranı çıkmaz.</td></tr>
+    <tr><td><b>Şifreli açılışa dönme</b></td><td>Kurulum simgesini yeniden çalıştırın, şifre sorusuna <span class="kod">H</span> yazın.</td></tr>
     <tr><td><b>Programı kaldırma</b></td><td>Uçbirimde: <span class="kod">sudo bash /opt/acb-tahta/kaldir.sh</span></td></tr>
     <tr><td><b>Kilitli kalırsanız</b></td><td>Klavye takın, <span class="kod">Ctrl+Alt+F3</span> ile metin ekranına geçin, yönetici olarak girin ve <span class="kod">sudo systemctl stop acb-tahta</span> ardından <span class="kod">sudo pkill -f acb_tahta</span> yazın.</td></tr>
   </table>
@@ -262,6 +271,10 @@
     <ul><li>Tahta açık mı ve internete bağlı mı? Tahtada bir internet sayfası açmayı deneyin.</li>
     <li>Kurulumdan sonra tahta yeniden başlatıldı mı?</li>
     <li>Hiçbir tahta görünmüyorsa okul ağı veritabanı adresini engelliyor olabilir.</li></ul></details>
+  <details><summary>Panel “Lisans gerekli” ya da “Lisans süresi doldu” diyor</summary>
+    <p>Ekrandaki okul kodunu ACB Tahta'ya iletip yeni lisans kodu isteyin, kutuya yapıştırıp kaydedin. Lisans yokken tahtalar kilitlenmez, normal açılır; yeni lisans girilince her şey kaldığı yerden sürer.</p></details>
+  <details><summary>“Bu lisans kodu geçersiz ya da başka bir okula ait”</summary>
+    <p>Lisans yalnızca verildiği okulun veritabanında geçer. Kodu eksiksiz kopyaladığınızdan ve lisansı alırken doğru okul kodunu ilettiğinizden emin olun.</p></details>
   <details><summary>Panel “Veritabanına yazılamadı” diyor</summary>
     <p>Firebase adresini (sonunda <span class="kod">/:null</span> olmadan) ve Kurallar sekmesindeki yazıyı kontrol edin; kuralları yapıştırdıktan sonra Yayınla'ya basılmış olmalı.</p></details>
   <details><summary>“Bu dosya 10 MB'tan büyük” uyarısı</summary>
@@ -274,6 +287,8 @@
     <p>Tahta kilitliyken başlatılan video kapatılırsa tahta yeniden kilitlenir. Tahta açıkken başlatıldıysa açık kalır; videoyu panelden yeniden gönderebilirsiniz.</p></details>
 
   <h3>Tahta</h3>
+  <details><summary>Tahta hâlâ açılışta şifre soruyor</summary>
+    <p>Kurulumda şifre sorusuna <span class="kod">E</span> denmemiş ya da tahtanın oturum açma ekranı tanınmamış olabilir. Kurulum simgesini yeniden çalıştırıp <span class="kod">E</span> yazın; sonunda “Açılışta şifre sorulmayacak” satırını görmelisiniz.</p></details>
   <details><summary>Kurulum “acb-tahta.json bulunamadı” diyor</summary>
     <p>Panelden indirdiğiniz <span class="kod">acb-tahta.json</span> dosyası, kurulum simgesiyle aynı klasörde olmalı.</p></details>
   <details><summary>Kurulum sırasında paketler inmiyor</summary>
