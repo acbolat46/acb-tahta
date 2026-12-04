@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="data:,">
+<title>ACB Tahta — Video</title>
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  #oynatici, #oynatici iframe { position:fixed; inset:0; width:100vw; height:100vh; border:0; }
+  #bilgi { position:fixed; left:0; right:0; bottom:8vh; text-align:center; color:#cfd8df; font:600 28px system-ui,sans-serif; }
+</style>
+</head>
+<body>
+<div id="oynatici"></div>
+<div id="bilgi">Video yükleniyor…</div>
+<script>
+"use strict";
+/* ACB Tahta: gönderilen YouTube videosunu ekranı doldurarak ve kendiliğinden oynatır.
+   Video gömülü oynatılamıyorsa (sahibi kapatmışsa ya da oynatıcı hata verirse) YouTube'un
+   normal sayfasına kendisi geçer; böylece kimsenin bir yere dokunması gerekmez. */
+var s = new URLSearchParams(location.search);
+var kimlik = (s.get("v") || "").replace(/[^\w\-]/g, "").slice(0, 20);
+var basla = parseInt(s.get("t") || "0", 10) || 0;
+var gecildi = false, basladi = false;
+
+function normalSayfa() {
+  if (gecildi) return;
+  gecildi = true;
+  location.replace("https://www.youtube.com/watch?v=" + kimlik + "&autoplay=1" + (basla ? "&t=" + basla + "s" : ""));
+}
+
+function onYouTubeIframeAPIReady() {
+  new YT.Player("oynatici", {
+    width: "100%", height: "100%", videoId: kimlik,
+    playerVars: { autoplay: 1, start: basla, rel: 0, fs: 1, playsinline: 1, modestbranding: 1 },
+    events: {
+      onReady: function (e) { try { e.target.playVideo(); } catch (h) {} },
+      onStateChange: function (e) { if (e.data === 1) { basladi = true; document.getElementById("bilgi").style.display = "none"; } },
+      onError: normalSayfa
+    }
+  });
+}
+
+if (!kimlik) {
+  document.getElementById("bilgi").textContent = "Video adresi eksik.";
+} else {
+  var b = document.createElement("script");
+  b.src = "https://www.youtube.com/iframe_api";
+  b.onerror = normalSayfa;                       // oynatıcı kitaplığı yüklenemezse
+  document.head.appendChild(b);
+  setTimeout(function () { if (!basladi) normalSayfa(); }, 12000);   // 12 sn içinde başlamazsa
+}
+</script>
+</body>
+</html>

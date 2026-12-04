@@ -218,13 +218,26 @@ async function acGoster(tid, n) {
   $("#rol").textContent = ayar.r === "y" ? "Yönetici" : "Öğretmen";
   icerik.innerHTML = `<div class="kart buyuk ogr"><div class="simge" id="simge">⏳</div><div class="durum" id="durum">Tahta açılıyor…</div>
     <p class="not" id="tahtaAd"></p>
-    <div id="yedek" style="display:none"><p class="not">Tahtanın interneti yok gibi. Tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup bu kodu girin:</p><div class="kod" id="kod">······</div></div>
+    <div id="yedek" style="display:none"><p class="not">Birkaç saniye daha bekleyin; tahta açılınca bu ekran kendiliğinden değişir. Açılmazsa tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup bu kodu girin:</p><div class="kod" id="kod">······</div></div>
     <div class="sira esit" style="margin-top:18px"><button class="ikincil" id="tekrar" style="display:none">Tekrar dene</button><button class="tehlike" id="kilitle" style="display:none">Dersim bitti, tahtayı kilitle</button></div></div>`;
   const anahtar = ayar.r === "y" ? await tahtaAnahtari(ayar.s, tid) : ayar.s;
   $("#kod").textContent = await kodUret(anahtar, tid, n);
 
+  let izleme = 0;
+  /** Tahta sonradan açılırsa (ağ gecikmesi) ekranı kendiliğinden "açıldı"ya çevirir. */
+  async function izle() {
+    const benim = ++izleme;
+    for (let i = 0; i < 40 && benim === izleme; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      try { const d = await api(`tahta/${tid}/durum`); if (d && d.k === false && benim === izleme) return acildi(); } catch (e) {}
+    }
+  }
+  function acildi() {
+    izleme++;
+    $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = "";
+  }
   async function bekle(istenen) {
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       await new Promise(r => setTimeout(r, 700));
       try { const d = await api(`tahta/${tid}/durum`); if (d) { $("#tahtaAd").textContent = d.ad || ""; if (d.k === istenen) return true; } } catch (e) {}
     }
@@ -240,8 +253,8 @@ async function acGoster(tid, n) {
         await api(`tahta/${tid}/komut`, "PUT", await komutYap(anahtar, "ac-o", tid, n));
       }
     } catch (e) { $("#simge").textContent = "📵"; $("#durum").textContent = "Telefonda internet yok"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; return; }
-    if (await bekle(false)) { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; }
-    else { $("#simge").textContent = "⌨️"; $("#durum").textContent = "Tahta yanıt vermedi"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; }
+    if (await bekle(false)) acildi();
+    else { $("#simge").textContent = "⏳"; $("#durum").textContent = "Biraz uzun sürdü…"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; izle(); }
   }
   $("#tekrar").onclick = ac;
   $("#kilitle").onclick = async () => {

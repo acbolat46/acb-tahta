@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+# ACB Tahta - tahta servisi (root olarak çalışır; sırları tutar, ağı dinler, kilide karar verir)
+import os, sys, json, time, hmac, hashlib, secrets, socket, selectors, threading, queue, base64, re
+import subprocess, urllib.request, urllib.parse, http.client
+from datetime import datetime, date, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SURUM = "0.4.3"
+AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
+VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
+SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
+PORT = int(os.environ.get("ACB_PORT", "47800"))   # okul ağından büyük dosya alma kapısı
+TEST = os.environ.get("ACB_TEST") == "1"
+QR_SURE = 120          # karekod yenilenme süresi (sn)
+YANLIS_SINIR = 5       # bu kadar yanlış koddan sonra bekletir
+BEKLEME = 60
+DB_DOSYA_SINIR = 16 * 1024 * 1024
+LISANS_N = 28798159565353262150222235002377816259264742656427277776765654137584945336252952377006825642954475114574739061062347649602702108754566001617805151703462974099036738241210370483996927187343171626859378666424276467790263868492366398515502924254979977600499104768478778507851041693755754340923069808937910347194539885829192565790194129057954813558378294507850288949511153919305752758383082648142993211998581291203807149253125711018446436650787645436850512927761170825603709421238313063091612687165108238498744263779941367622365766277225960574763685388975339351865633303581904978949998869814051240646407771484104898253589
+LISANS_E = 65537
+LISANS_EK_SURE = 7     # bitişten sonra tanınan gün
+YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile")
+
+
+def gunluk(*a):
+    print(datetime.now().strftime("%H:%M:%S"), *a, flush=True)
+
+
+def imza(anahtar, mesaj):
+    return hmac.new(anahtar.encode(), mesaj.encode(), hashlib.sha256).hexdigest()
+
+
+def kod_uret(anahtar, tid, nonce):
+    return "%06d" % (int(imza(anahtar, f"kod|{tid}|{nonce}")[:8], 16) % 1000000)
+
+
+def esit(a, b):
+    return hmac.compare_digest(str(a), str(b))
+
+
+def _b64coz(m):
+    return base64.urlsafe_b64decode(m + "=" * (-len(m) % 4))
+
+
+def lisans_dogrula(metin, u):
+    """ACB imzalı lisansı doğrular (RSA-2048, SHA-256). Geçerliyse içeriğini, değilse None döndürür.
+    Lisans bir veritabanı adresine (okula) bağlıdır; başka okulda geçmez."""
+    try:
+        p, s = str(metin).strip().split(".")
+        m = pow(int.from_bytes(_b64coz(s), "big"), LISANS_E, LISANS_N).to_bytes(256, "big")
+        beklenen = (b"\x00\x01" + b"\xff" * 202 + b"\x00"
+                    + bytes.fromhex("3031300d060960864801650304020105000420")
+                    + hashlib.sha256(p.encode()).digest())
+        if not hmac.compare_digest(m, beklenen):
+            return None
+        v = json.loads(_b64coz(p).decode("utf-8"))
+        if str(v.get("u", "")).rstrip("/") != str(u).rstrip("/"):
+            return None
+        date.fromisoformat(v["b"])
+        return v
+    except Exception:
+        return None
+
+
+def lisans_gecerli(v, bugun=None):
+    if not v:
+        return False
+    try:
+        return (bugun or date.today()) <= date.fromisoformat(v["b"]) + timedelta(days=LISANS_EK_SURE)
+    except Exception:
+        return False
+
+
+def paket_isi_var():
+    """Sistem o an paket kuruyor/güncelliyor mu? (Kapatmak açılışı bozabilir.)"""
+    try:
+        import fcntl
+        with open("/var/lib/dpkg/lock-frontend", "w") as f:
+            try:
+                fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.lockf(f, fcntl.LOCK_UN)
+                return False
+            except OSError:
+                return True
+    except Exception:
+        return False
+
+
+def guvenli_ad(ad):
+    ad = os.path.basename(str(ad).replace("\\", "/"))
+    ad = re.sub(r"[^\w .()\-]", "_", ad).strip().lstrip(".")
+    return ad[:120] or "dosya"
+
+
+def yerel_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return ""
+
+
+def _saat(gun, s):
+    h, m = s.split(":")
+    return datetime(gun.year, gun.month, gun.day, int(h), int(m))
+
+
+def olaylar(program, gun):
+    """O güne ait (an, tür) listesi. tür: 'kilit' (ders bitişi) | 'kapat' (kapanış saati)"""
+    o = []
+    if not program:
+        return o
+    try:
+        if program.get("tk") and gun.isoweekday() in program.get("g", []):
+            for d in program.get("d", []):
+                o.append((_saat(gun, d[1]), "kilit"))
+        if program.get("kp"):
+            o.append((_saat(gun, program["kp"]), "kapat"))
+    except Exception:
+        return []
+    return sorted(o)
+
+
+class KaliciBaglanti:
+    """Veritabanına açık tutulan tek bağlantı. Sık yoklamada her seferinde yeniden bağlanmayı (ve boşa
+    harcanan internet kotasını) önler. Vekil sunucu kullanılan ağlarda devre dışı kalır."""
+
+    def __init__(self, taban):
+        u = urllib.parse.urlparse(taban)
+        self.https = u.scheme == "https"
+        self.sunucu = u.netloc
+        self.c = None
+        try:
+            vekil = urllib.request.getproxies().get(u.scheme)
+            self.kullanilabilir = not vekil or bool(urllib.request.proxy_bypass(u.hostname))
+        except Exception:
+            self.kullanilabilir = True
+
+    def kapat(self):
+        try:
+            if self.c:
+                self.c.close()
+        except Exception:
+            pass
+        self.c = None
+
+    def al(self, yol):
+        """GET; JSON döndürür. Hata olursa bir kez yeniden bağlanıp dener, yine olmazsa istisna atar."""
+        if not self.kullanilabilir:
+            raise IOError("vekil")
+        for deneme in (0, 1):
+            try:
+                if self.c is None:
+                    sinif = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
+                    self.c = sinif(self.sunucu, timeout=8)
+                self.c.request("GET", yol, headers={"Connection": "keep-alive"})
+                r = self.c.getresponse()
+                govde = r.read()
+                if r.status != 200:
+                    raise IOError("durum %s" % r.status)
+                if (r.getheader("Connection") or "").lower() == "close" or r.version < 11:
+                    self.kapat()
+                return json.loads(govde.decode() or "null")
+            except Exception:
+                self.kapat()
+                if deneme:
+                    raise
+
+
+class Servis:
+    def __init__(self):
+        with open(AYAR, encoding="utf-8") as f:
+            self.a = json.load(f)
+        self.tid = self.a["id"]
+        self.kilitli = True                      # açılışta her zaman kilitli
+        self.qr = [secrets.token_hex(4), None]   # [güncel, önceki]
+        self.qr_zaman = time.time()
+        self.yn = secrets.token_hex(8)           # yönetici komutları için tek kullanımlık sayı
+        self.oturum = None                       # tahtayı açan karekodun sayısı
+        self.yanlis = 0
+        self.bekle = 0
+        self.hata = ""
+        self.ag = False
+        self.program = None
+        self.lisans = None
+        self.gorsel = {"kilit": None, "duvar": None}   # {"yol":..., "s": sha}
+        self.gorsel_belge = None
+        self.indiriliyor = set()
+        self.yayin = None                        # {"id","tur":"url"|"dosya","url"/"yol"}
+        self.isler = []                          # kilit ekranı sürecine yaptırılacak işler
+        self.son = datetime.now()
+        self.son_komut = None
+        self.istemciler = {}
+        self.kuyruk = queue.Queue()
+        self.indir_kuyruk = queue.Queue()
+        self.uyan = threading.Event()
+        self.durum_gonder = True
+        self.komut_cek = True
+        self.yenile_iste = True
+        self.baglanti = KaliciBaglanti(self.a["u"])
+        for d in ("gorsel", "gelen", "video"):
+            os.makedirs(os.path.join(VERI, d), exist_ok=True)
+        try:
+            with open(VERI + "/program.json", encoding="utf-8") as f:
+                self.program_al(json.load(f), kaydet=False)
+        except Exception:
+            pass
+        try:
+            with open(VERI + "/lisans.txt", encoding="utf-8") as f:
+                self.lisans = lisans_dogrula(f.read(), self.a["u"])
+        except Exception:
+            pass
+        try:
+            with open(VERI + "/gorsel.json", encoding="utf-8") as f:
+                g = json.load(f)
+            for tur in ("kilit", "duvar"):
+                if g.get(tur) and os.path.exists(g[tur]["yol"]):
+                    self.gorsel[tur] = g[tur]
+        except Exception:
+            pass
+        self.eski_videolari_sil()
+
+    def eski_videolari_sil(self):
+        try:
+            for ad in os.listdir(VERI + "/video"):
+                yol = os.path.join(VERI, "video", ad)
+                if time.time() - os.path.getmtime(yol) > 7 * 86400:
+                    os.unlink(yol)
+        except Exception:
+            pass
+
+    # ---------- ağ ----------
+    def url(self, yol):
+        return f"{self.a['u'].rstrip('/')}/okul/{self.a['d']}/{yol}.json"
+
+    def http(self, yol, metod="GET", veri=None, sure=10):
+        govde = None if veri is None else json.dumps(veri).encode()
+        istek = urllib.request.Request(self.url(yol), data=govde, method=metod,
+                                       headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(istek, timeout=sure) as r:
+            return json.loads(r.read().decode() or "null")
+
+    def db_dosya(self, fid, sha):
+        """Veritabanındaki parçalı dosyayı indirir, özetini doğrular."""
+        if not re.fullmatch(r"[\w\-]{1,60}", str(fid)):
+            raise ValueError("geçersiz dosya kimliği")
+        m = self.http(f"dosya/{fid}/m")
+        if not m or int(m.get("b", 0)) > DB_DOSYA_SINIR:
+            raise ValueError("dosya yok ya da çok büyük")
+        veri = b""
+        for k in range(int(m["pc"])):
+            veri += base64.b64decode(self.http(f"dosya/{fid}/p/{k}", sure=60))
+            if len(veri) > DB_DOSYA_SINIR:
+                raise ValueError("dosya çok büyük")
+        if not esit(hashlib.sha256(veri).hexdigest(), sha):
+            raise ValueError("dosya özeti tutmuyor")
+        return veri
+
+    def akis(self):
+        """Firebase canlı akışı: komut değişince anında haber verir."""
+        while True:
+            try:
+                istek = urllib.request.Request(self.url(f"tahta/{self.tid}/komut"),
+                                               headers={"Accept": "text/event-stream"})
+                with urllib.request.urlopen(istek, timeout=45) as r:
+                    olay = None
+                    while True:
+                        s = r.readline()
+                        if not s:
+                            break
+                        s = s.decode("utf-8", "replace").strip()
+                        if s.startswith("event:"):
+                            olay = s[6:].strip()
+                        elif s.startswith("data:") and olay in ("put", "patch"):
+                            self.komut_cek = True
+                            self.uyan.set()
+            except Exception:
+                pass
+            time.sleep(5)
+
+    def periyodik(self):
+        t_durum = t_komut = t_program = 0
+        while True:
+            simdi = time.time()
+            if self.durum_gonder or simdi - t_durum > 30:
+                self.durum_gonder = False
+                t_durum = simdi
+                try:
+                    self.http(f"tahta/{self.tid}/durum", "PATCH", {
+                        "ad": self.a["ad"], "k": self.kilitli and self.etkin(), "n": self.yn, "y": bool(self.yayin),
+                        "l": self.etkin(),
+                        "ip": yerel_ip(), "s": {".sv": "timestamp"}, "v": SURUM})
+                    yeni = True
+                except Exception:
+                    yeni = False
+                if yeni != self.ag:
+                    self.ag = yeni
+                    self.kuyruk.put(("yayinla",))
+            # Canlı akış okul ağında gecikebilir ya da sessizce kopabilir. Bu yüzden tahta kilitliyken
+            # (öğretmenin karekod okutmasını beklerken) komut 4 saniyede bir ayrıca yoklanır.
+            # Sık yoklama yalnızca okul saatlerinde yapılır; gece açık unutulan tahta internet kotasını yemesin.
+            okul_saati = 7 <= datetime.now().hour < 19
+            aralik = 4 if (self.kilitli and self.etkin() and (okul_saati or TEST)) else 20
+            if self.komut_cek or simdi - t_komut > aralik:
+                self.komut_cek = False
+                t_komut = simdi
+                yol = urllib.parse.urlparse(self.url(f"tahta/{self.tid}/komut")).path
+                try:
+                    try:
+                        veri = self.baglanti.al(yol)
+                    except Exception:
+                        veri = self.http(f"tahta/{self.tid}/komut")
+                    self.kuyruk.put(("komut", veri))
+                except Exception:
+                    pass
+            if self.yenile_iste or simdi - t_program > 60:
+                self.yenile_iste = False
+                t_program = simdi
+                try:
+                    self.kuyruk.put(("lisans", self.http("lisans")))
+                    self.kuyruk.put(("program", self.http("program")))
+                    self.kuyruk.put(("gorsel", self.http("gorsel")))
+                except Exception:
+                    pass
+            self.uyan.wait(1)
+            self.uyan.clear()
+
+    def isci(self):
+        """Dosya indirmeleri ana döngüyü bekletmesin diye ayrı iş parçacığı."""
+        while True:
+            is_ = self.indir_kuyruk.get()
+            try:
+                if is_[0] == "gorsel":
+                    _, hedef, e = is_
+                    veri = self.db_dosya(e["fid"], e["sha"])
+                    yol = f"{VERI}/gorsel/{hedef}-{e['sha'][:12]}.jpg"
+                    with open(yol, "wb") as f:
+                        f.write(veri)
+                    self.kuyruk.put(("gorsel-hazir", hedef, e["sha"], yol))
+                else:
+                    tur, x = is_
+                    veri = self.db_dosya(x["fid"], x["sha"])
+                    ad = guvenli_ad(x.get("ad", "dosya"))
+                    if tur == "video":
+                        yol = f"{VERI}/video/{x['sha'][:12]}-{ad}"
+                    else:
+                        yol = f"{VERI}/gelen/{secrets.token_hex(4)}-{ad}"
+                    with open(yol, "wb") as f:
+                        f.write(veri)
+                    self.kuyruk.put((tur + "-hazir", yol, ad))
+            except Exception as h:
+                gunluk("İndirme hatası:", h)
+                if is_[0] == "gorsel":
+                    self.kuyruk.put(("gorsel-hata", is_[1], is_[2].get("sha")))
+
+    # ---------- durum ----------
+    def qr_yenile(self):
+        self.qr = [secrets.token_hex(4), self.qr[0]]
+        self.qr_zaman = time.time()
+
+    def etkin(self):
+        """Geçerli lisans yoksa program devre dışıdır: tahta kilitlenmez, normal açılır."""
+        return lisans_gecerli(self.lisans)
+
+    def lisans_al(self, metin):
+        v = lisans_dogrula(metin, self.a["u"]) if metin else None
+        if not v or v == self.lisans:
+            return           # geçersiz/boş gelirse eldeki geçerli lisans korunur
+        if self.lisans and v["b"] < self.lisans["b"]:
+            return           # daha erken biten bir lisans, eldeki lisansın yerini alamaz
+        onceki = self.etkin()
+        self.lisans = v
+        gunluk("Lisans:", v.get("o", ""), "bitiş", v["b"])
+        try:
+            with open(VERI + "/lisans.txt", "w", encoding="utf-8") as f:
+                f.write(str(metin).strip())
+        except Exception:
+            pass
+        if self.etkin() != onceki:
+            self.degisti()
+
+    def durum(self):
+        return {"k": self.kilitli and self.etkin(), "ad": self.a["ad"], "ag": self.ag, "hata": self.hata,
+                "p": self.a["p"],
+                "qr": f"{self.a['p']}#t={self.tid}&n={self.qr[0]}",
+                "bekle": max(0, int(self.bekle - time.time())),
+                "gorsel": self.gorsel["kilit"], "duvar": self.gorsel["duvar"],
+                "yayin": self.yayin, "isler": self.isler}
+
+    def yayinla(self):
+        veri = (json.dumps(self.durum()) + "\n").encode()
+        for s in list(self.istemciler):
+            try:
+                s.sendall(veri)
+            except Exception:
+                self.kapat_istemci(s)
+
+    def degisti(self):
+        self.durum_gonder = True
+        self.uyan.set()
+        self.yayinla()
+
+    def ac(self, nonce=None):
+        self.kilitli = False
+        self.oturum = nonce
+        self.yanlis = 0
+        self.hata = ""
+        self.qr = [secrets.token_hex(4), None]
+        self.qr_zaman = time.time()
+        gunluk("AÇILDI")
+        self.degisti()
+
+    def kilitle(self):
+        self.kilitli = True
+        self.oturum = None
+        self.hata = ""
+        self.qr = [secrets.token_hex(4), None]
+        self.qr_zaman = time.time()
+        gunluk("KİLİTLENDİ")
+        self.degisti()
+
+    def guc(self, eylem):
+        gunluk("GÜÇ:", eylem)
+        if TEST:
+            return
+        def yap():
+            # Sistem güncellemesi sürüyorsa bitmesini bekle (en çok 20 dk); yarıda kapatmak tahtayı bozabilir.
+            bitis = time.time() + 1200
+            while paket_isi_var() and time.time() < bitis:
+                time.sleep(10)
+            subprocess.Popen(["systemctl", "poweroff" if eylem == "kapat" else "reboot"])
+        threading.Thread(target=yap, daemon=True).start()
+
+    def yayin_baslat(self, y):
+        y["id"] = secrets.token_hex(4)
+        self.yayin = y
+        gunluk("YAYIN:", y.get("url") or y.get("yol"))
+        self.degisti()
+
+    def yayin_bitir(self):
+        if self.yayin:
+            self.yayin = None
+            gunluk("YAYIN BİTTİ")
+            self.degisti()
+
+    def is_ekle(self, is_):
+        is_["id"] = secrets.token_hex(4)
+        self.isler.append(is_)
+        self.yayinla()
+
+    # ---------- komutlar ----------
+    def isle_komut(self, k):
+        if not isinstance(k, dict):
+            return
+        ham = json.dumps(k, sort_keys=True)
+        if ham == self.son_komut:
+            return
+        self.son_komut = ham
+        e, n, i, xs = str(k.get("e", "")), str(k.get("n", "")), str(k.get("i", "")), str(k.get("x", ""))
+        mesaj = f"{e}|{self.tid}|{n}|{xs}"
+        if e in YONETICI_KOMUTLARI:
+            if not n or n != self.yn or not esit(i, imza(self.a["ta"], mesaj)):
+                return
+            self.yn = secrets.token_hex(8)     # aynı komut tekrar kullanılamaz
+            self.durum_gonder = True
+            self.uyan.set()
+            if not self.etkin() and e != "yenile":
+                return                         # lisans yokken yalnızca "yenile" işlenir
+            try:
+                x = json.loads(xs) if xs else {}
+            except Exception:
+                return
+            if e == "kilitle":
+                self.kilitle()
+            elif e == "ac":
+                self.ac()
+            elif e in ("kapat", "yeniden"):
+                self.kilitle()
+                self.guc(e)
+            elif e == "yenile":
+                self.yenile_iste = True
+                self.uyan.set()
+            elif e == "durdur":
+                self.yayin_bitir()
+            elif e == "dosya":
+                self.indir_kuyruk.put(("dosya", x))
+            elif e == "video":
+                if str(x.get("url", "")).startswith(("http://", "https://")):
+                    self.yayin_baslat({"tur": "url", "url": x["url"]})
+                elif x.get("yerel"):
+                    yol = os.path.join(VERI, "video", guvenli_ad(x["yerel"]))
+                    if os.path.exists(yol):
+                        self.yayin_baslat({"tur": "dosya", "yol": yol})
+                elif x.get("fid"):
+                    self.indir_kuyruk.put(("video", x))
+        elif e == "ac-o":
+            if n and n in self.qr and esit(i, imza(self.a["os"], mesaj)):
+                self.ac(n)
+        elif e == "kilitle-o":
+            if self.oturum and n == self.oturum and esit(i, imza(self.a["os"], mesaj)):
+                self.kilitle()
+
+    def kod_dene(self, kod):
+        if not self.kilitli or time.time() < self.bekle:
+            return
+        for n in self.qr:
+            if not n:
+                continue
+            for anahtar in (self.a["os"], self.a["ta"]):
+                if esit(kod, kod_uret(anahtar, self.tid, n)):
+                    self.ac(n)
+                    return
+        self.yanlis += 1
+        self.hata = "Kod hatalı"
+        if self.yanlis >= YANLIS_SINIR:
+            self.yanlis = 0
+            self.bekle = time.time() + BEKLEME
+            self.qr_yenile()
+            self.hata = "Çok fazla hatalı deneme"
+        self.yayinla()
+
+    def _imzali(self, p):
+        return isinstance(p, dict) and "v" in p and esit(p.get("i", ""), imza(self.a["pa"], p["v"]))
+
+    def program_al(self, p, kaydet=True):
+        if not self._imzali(p):
+            return
+        yeni = json.loads(p["v"])
+        if yeni == self.program:
+            return
+        self.program = yeni
+        gunluk("Program güncellendi")
+        if kaydet:
+            try:
+                with open(VERI + "/program.json", "w", encoding="utf-8") as f:
+                    json.dump(p, f)
+            except Exception:
+                pass
+
+    def gorsel_kaydet(self):
+        try:
+            with open(VERI + "/gorsel.json", "w", encoding="utf-8") as f:
+                json.dump(self.gorsel, f)
+        except Exception:
+            pass
+
+    def gorsel_al(self, p):
+        """İmzalı görsel belgesi: {"kilit":[{fid,sha,t}], "duvar":[...]}; bu tahtaya uyan SON kayıt geçerlidir."""
+        if not self._imzali(p) or p["v"] == self.gorsel_belge:
+            return
+        try:
+            v = json.loads(p["v"])
+        except Exception:
+            return
+        tamam = True
+        for tur in ("kilit", "duvar"):
+            kayit = None
+            for e in v.get(tur, []):
+                if e.get("t") == "*" or (isinstance(e.get("t"), list) and self.tid in e["t"]):
+                    kayit = e
+            if kayit is None:
+                continue
+            simdiki = self.gorsel[tur]
+            if not kayit.get("fid"):
+                if simdiki:
+                    self.gorsel[tur] = None
+                    self.gorsel_kaydet()
+                    self.yayinla()
+            elif not simdiki or simdiki["s"] != kayit["sha"]:
+                tamam = False
+                if (tur, kayit["sha"]) not in self.indiriliyor:
+                    self.indiriliyor.add((tur, kayit["sha"]))
+                    self.indir_kuyruk.put(("gorsel", tur, kayit))
+        if tamam:
+            self.gorsel_belge = p["v"]
+
+    def zaman_kontrol(self, simdi):
+        """self.son ile simdi arasına düşen ders bitişlerinde kilitler, kapanış saatinde kapatır."""
+        if simdi < self.son:
+            self.son = simdi
+        for an, tur in olaylar(self.program, simdi.date()):
+            if self.son < an <= simdi:
+                if not self.etkin():
+                    continue
+                if tur == "kilit" and not self.kilitli:
+                    self.kilitle()
+                elif tur == "kapat" and (simdi - an).total_seconds() < 300:
+                    if not self.kilitli:
+                        self.kilitle()
+                    self.guc("kapat")
+        self.son = simdi
+
+    def olay_isle(self, o):
+        tur = o[0]
+        if tur == "komut":
+            self.isle_komut(o[1])
+        elif tur == "lisans":
+            self.lisans_al(o[1])
+        elif tur == "program":
+            self.program_al(o[1])
+        elif tur == "gorsel":
+            self.gorsel_al(o[1])
+        elif tur == "yayinla":
+            self.yayinla()
+        elif tur == "gorsel-hazir":
+            _, hedef, sha, yol = o
+            self.indiriliyor.discard((hedef, sha))
+            self.gorsel[hedef] = {"yol": yol, "s": sha}
+            self.gorsel_kaydet()
+            gunluk("Görsel güncellendi:", hedef)
+            self.yayinla()
+        elif tur == "gorsel-hata":
+            self.indiriliyor.discard((o[1], o[2]))
+        elif tur == "dosya-hazir":
+            self.is_ekle({"tur": "dosya", "yol": o[1], "ad": o[2]})
+        elif tur == "video-hazir":
+            self.yayin_baslat({"tur": "dosya", "yol": o[1]})
+        elif tur == "yuklendi":      # okul ağından gelen büyük dosya
+            if o[1] == "dosya":
+                self.is_ekle({"tur": "dosya", "yol": o[2], "ad": o[3]})
+
+    # ---------- okul ağından büyük dosya alma ----------
+    def yukleme_sunucusu(self):
+        servis = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def basliklar(self):
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "PUT, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "content-type")
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+
+            def yanit(self, kod, veri):
+                b = json.dumps(veri).encode()
+                self.send_response(kod)
+                self.basliklar()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_OPTIONS(self):
+                self.send_response(204)
+                self.basliklar()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_PUT(self):
+                u = urllib.parse.urlparse(self.path)
+                s = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+                try:
+                    boyut = int(self.headers.get("Content-Length", "-1"))
+                except ValueError:
+                    boyut = -1
+                ad, tur, n = s.get("ad", ""), s.get("tur", "dosya"), s.get("n", "")
+                mesaj = f"yukle|{servis.tid}|{n}|{ad}|{boyut}"
+                if u.path != "/yukle" or boyut < 0 or not n or n != servis.yn \
+                        or not esit(s.get("i", ""), imza(servis.a["ta"], mesaj)):
+                    self.close_connection = True
+                    return self.yanit(403, {"hata": "yetkisiz"})
+                servis.yn = secrets.token_hex(8)
+                servis.durum_gonder = True
+                servis.uyan.set()
+                ad = guvenli_ad(ad)
+                if tur == "video":
+                    yol = os.path.join(VERI, "video", ad)
+                else:
+                    tur = "dosya"
+                    yol = os.path.join(VERI, "gelen", secrets.token_hex(4) + "-" + ad)
+                kalan = boyut
+                try:
+                    with open(yol + ".kismi", "wb") as f:
+                        while kalan > 0:
+                            parca = self.rfile.read(min(kalan, 1 << 20))
+                            if not parca:
+                                break
+                            f.write(parca)
+                            kalan -= len(parca)
+                    if kalan:
+                        raise IOError("eksik veri")
+                    os.replace(yol + ".kismi", yol)
+                except Exception as h:
+                    try:
+                        os.unlink(yol + ".kismi")
+                    except Exception:
+                        pass
+                    self.close_connection = True
+                    return self.yanit(500, {"hata": str(h)})
+                gunluk("Ağdan dosya alındı:", ad)
+                servis.kuyruk.put(("yuklendi", tur, yol, ad))
+                self.yanit(200, {"ad": ad})
+
+        try:
+            ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+        except Exception as h:
+            gunluk("Dosya alma kapısı açılamadı:", h)
+
+    # ---------- kilit ekranı ile konuşma ----------
+    def kapat_istemci(self, s):
+        self.istemciler.pop(s, None)
+        try:
+            self.sel.unregister(s)
+        except Exception:
+            pass
+        s.close()
+
+    def ekran_mesaji(self, m):
+        if "kod" in m:
+            self.kod_dene(str(m["kod"])[:12])
+        elif "bitti" in m:
+            for is_ in list(self.isler):
+                if is_["id"] == m["bitti"]:
+                    self.isler.remove(is_)
+                    if is_.get("yol", "").startswith(os.path.join(VERI, "gelen") + os.sep):
+                        try:
+                            os.unlink(is_["yol"])
+                        except Exception:
+                            pass
+        elif "yayin_bitti" in m:
+            if self.yayin and self.yayin["id"] == m["yayin_bitti"]:
+                self.yayin_bitir()
+
+    def calis(self):
+        os.makedirs(os.path.dirname(SOKET), exist_ok=True)
+        if os.path.exists(SOKET):
+            os.unlink(SOKET)
+        sunucu = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sunucu.bind(SOKET)
+        os.chmod(SOKET, 0o666)
+        sunucu.listen(8)
+        sunucu.setblocking(False)
+        self.sel = selectors.DefaultSelector()
+        self.sel.register(sunucu, selectors.EVENT_READ)
+        for hedef in (self.akis, self.periyodik, self.isci, self.yukleme_sunucusu):
+            threading.Thread(target=hedef, daemon=True).start()
+        gunluk(f"ACB Tahta servisi {SURUM} başladı: {self.a['ad']} ({self.tid})")
+        son_saniye = 0
+        while True:
+            for anahtar, _ in self.sel.select(0.3):
+                s = anahtar.fileobj
+                if s is sunucu:
+                    c, _ = sunucu.accept()
+                    c.setblocking(False)
+                    self.istemciler[c] = b""
+                    self.sel.register(c, selectors.EVENT_READ)
+                    try:
+                        c.sendall((json.dumps(self.durum()) + "\n").encode())
+                    except Exception:
+                        self.kapat_istemci(c)
+                    continue
+                try:
+                    veri = s.recv(4096)
+                except Exception:
+                    veri = b""
+                if not veri:
+                    self.kapat_istemci(s)
+                    continue
+                tampon = self.istemciler.get(s, b"") + veri
+                *satirlar, tampon = tampon.split(b"\n")
+                self.istemciler[s] = tampon[-4096:]
+                for satir in satirlar:
+                    try:
+                        self.ekran_mesaji(json.loads(satir.decode()))
+                    except Exception:
+                        pass
+            while True:
+                try:
+                    o = self.kuyruk.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self.olay_isle(o)
+                except Exception as h:
+                    gunluk("Olay hatası:", h)
+            t = time.time()
+            if t - son_saniye >= 1:
+                son_saniye = t
+                self.zaman_kontrol(datetime.now())
+                if self.kilitli and t - self.qr_zaman > QR_SURE:
+                    self.qr_yenile()
+                    self.yayinla()
+                elif self.kilitli and self.bekle and self.bekle - t > -2:
+                    self.yayinla()   # geri sayımı güncelle
+
+
+if __name__ == "__main__":
+    try:
+        Servis().calis()
+    except KeyboardInterrupt:
+        sys.exit(0)
