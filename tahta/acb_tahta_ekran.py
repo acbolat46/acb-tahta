@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.5.0"
+SURUM = "0.5.1"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -32,7 +32,11 @@ CSS = b"""
 #kok { background-color: #10202e; }
 #kart { background-color: rgba(16, 32, 46, 0.90); border-radius: 18px; padding: 22px; }
 #baslik { color: #ffffff; font-weight: bold; }
-#saat { color: #9fb8cc; }
+#saat { color: #ffffff; font-weight: bold; }
+#ust { background-color: rgba(16, 32, 46, 0.88); padding: 14px 36px; }
+#okul { color: #ffffff; font-weight: bold; }
+#tahta { color: #9fb8cc; }
+#tarih { color: #9fb8cc; }
 #aciklama { color: #d6e2ec; }
 #girilen { color: #ffffff; font-weight: bold; letter-spacing: 12px; }
 #hata { color: #ff8a80; }
@@ -43,6 +47,15 @@ button.tus { background-image: none; background-color: #1e3a52; color: #ffffff;
              border: 1px solid #315a7c; border-radius: 12px; font-weight: bold; }
 button.tus:active { background-color: #2f6fa3; }
 """
+
+
+GUN_ADLARI = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+AY_ADLARI = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
+
+
+def tarih_yazisi(t=None):
+    t = t or time.localtime()
+    return f"{t.tm_mday} {AY_ADLARI[t.tm_mon - 1]} {t.tm_year}, {GUN_ADLARI[t.tm_wday]}"
 
 
 def font(punto):
@@ -209,6 +222,29 @@ class Ekran:
         self.arka.connect("draw", self.arka_ciz)
         katman.add(self.arka)
 
+        # Üst şerit: okul adı, tahta adı, saat ve tarih. Görsel yüklense de HER ZAMAN görünür.
+        ust = self.ust = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(30 * b))
+        ust.set_name("ust")
+        ust.set_valign(Gtk.Align.START)
+        ust.set_halign(Gtk.Align.FILL)
+        ust_sol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.e_okul = etiket("okul", 30)
+        self.e_baslik = etiket("tahta", 20)
+        for e in (self.e_okul, self.e_baslik):
+            e.set_justify(Gtk.Justification.LEFT)
+            e.set_halign(Gtk.Align.START)
+            ust_sol.pack_start(e, False, False, 0)
+        ust_sag = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.e_saat = etiket("saat", 40)
+        self.e_tarih = etiket("tarih", 16)
+        for e in (self.e_saat, self.e_tarih):
+            e.set_justify(Gtk.Justification.RIGHT)
+            e.set_halign(Gtk.Align.END)
+            ust_sag.pack_start(e, False, False, 0)
+        ust.pack_start(ust_sol, True, True, 0)
+        ust.pack_end(ust_sag, False, False, 0)
+        katman.add_overlay(ust)
+
         kutu = self.kutu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(60 * b))
         kutu.set_name("kart")
 
@@ -230,16 +266,11 @@ class Ekran:
         sol.pack_start(self.d_kod, False, False, 0)
 
         sag = self.sag = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(12 * b))
-        self.e_baslik = etiket("baslik", 40)
-        self.e_saat = etiket("saat", 24)
         self.e_girilen = etiket("girilen", 38, "______")
         self.e_hata = etiket("hata", 18)
-        sag.pack_start(self.e_baslik, False, False, 0)
-        sag.pack_start(self.e_saat, False, False, 0)
 
         # Tahtayı açmanın üç adımı: büyük numara + kısa cümle
         self.adimlar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(18 * b))
-        self.adimlar.set_margin_top(int(20 * b))
         for no, metin in enumerate(("Telefonunuzun kamerasını açın", "Kamerayı karekoda tutun", "Çıkan yazıya dokunun"), 1):
             satir = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(18 * b))
             numara = etiket("numara", 28, str(no))
@@ -343,7 +374,8 @@ class Ekran:
             self.oynatici_durdur()
             Gtk.main_quit()
             return
-        self.e_baslik.set_text(d.get("ad") or "ACB Tahta")
+        self.e_okul.set_text(d.get("okul") or "ACB Tahta")
+        self.e_baslik.set_text(d.get("ad") or "")
         if d.get("bekle"):
             self.e_hata.set_text(f"{d.get('hata', '')} — {d['bekle']} sn bekleyin")
         else:
@@ -565,6 +597,7 @@ class Ekran:
 
     def saniye(self):
         self.e_saat.set_text(time.strftime("%H:%M"))
+        self.e_tarih.set_text(tarih_yazisi())
         if self.sok is None:
             self.baglan()
         if self.oynatici is not None and self.izlenebilir and self.oynatici.poll() is not None:

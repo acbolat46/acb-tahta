@@ -5,7 +5,7 @@ import subprocess, urllib.request, urllib.parse, http.client
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.5.0"
+SURUM = "0.5.1"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -262,6 +262,8 @@ class Servis:
                     m = json.load(f)
                 self.program = m.get("program")
                 self.m_lisans = m.get("lisans")
+                if m.get("okul"):
+                    self.a["okul"] = m["okul"]
             except Exception:
                 pass
         else:
@@ -424,9 +426,12 @@ class Servis:
         if a.get("program") != self.program:
             self.program = a.get("program")
             gunluk("Program güncellendi")
+        if a.get("okul") and a["okul"] != self.a.get("okul"):
+            self.a["okul"] = str(a["okul"])       # okulun adı sunucuda değişmişse kilit ekranında da değişir
+            self.yayinla()
         try:
             with open(VERI + "/merkez.json", "w", encoding="utf-8") as f:
-                json.dump({"program": self.program, "lisans": self.m_lisans}, f)
+                json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", "")}, f)
         except Exception:
             pass
         for tur in ("kilit", "duvar"):
@@ -644,8 +649,13 @@ class Servis:
         if self.etkin() != onceki:
             self.degisti()
 
+    def okul_adi(self):
+        if self.merkez:
+            return str(self.a.get("okul") or "")
+        return str((self.lisans or {}).get("o") or "")
+
     def durum(self):
-        return {"k": self.kilitli and self.etkin(), "ad": self.a["ad"], "ag": self.ag, "hata": self.hata,
+        return {"k": self.kilitli and self.etkin(), "ad": self.a["ad"], "okul": self.okul_adi(), "ag": self.ag, "hata": self.hata,
                 "p": self.a["p"], "v": SURUM,
                 "qr": (f"{self.a['p'].rstrip('/')}/o.html" if self.merkez else self.a["p"]) + f"#t={self.tid}&n={self.qr[0]}",
                 "bekle": max(0, int(self.bekle - time.time())),
