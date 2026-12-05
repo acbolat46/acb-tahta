@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # ACB Tahta - tahta servisi (root olarak çalışır; sırları tutar, ağı dinler, kilide karar verir)
 import os, sys, json, time, hmac, hashlib, secrets, socket, selectors, threading, queue, base64, re
-import subprocess, urllib.request, urllib.parse, http.client
+import subprocess, urllib.request, urllib.parse, urllib.error, http.client
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.5.1"
+SURUM = "0.5.2"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -365,10 +365,20 @@ class Servis:
 
     def m_dinle(self):
         """Uzun beklemeli dinleme: komut gelince sunucu hemen yanıt verir."""
+        red = 0
         while True:
             try:
                 self.m_dinle_bir(0 if self.m_ilk else DINLE_SURE)
                 self.m_ag(True)
+                red = 0
+            except urllib.error.HTTPError as h:
+                # 401: sunucu bu tahtayı tanımıyor (panelden silinmiş ya da aynı adla başka tahta kurulmuş).
+                # Üst üste üç kez olursa tahta kilitlenmeyi bırakır; yeniden kurulana kadar normal açılır.
+                red = red + 1 if h.code == 401 else 0
+                if red == 3:
+                    self.kuyruk.put(("m-red",))
+                self.m_ag(False)
+                time.sleep(2 if TEST else (5 if red < 3 else 60))
             except Exception:
                 self.m_ag(False)
                 time.sleep(2 if TEST else 5)
@@ -880,6 +890,15 @@ class Servis:
             self.m_komut(o[1])
         elif tur == "m-ayar":
             self.m_ayar_al(o[1])
+        elif tur == "m-red":
+            gunluk("Sunucu bu tahtayı tanımıyor: kayıt silinmiş. Tahta kilitlenmeyecek; yeniden kurulmalı.")
+            self.m_lisans = {"l": False, "b": ""}
+            try:
+                with open(VERI + "/merkez.json", "w", encoding="utf-8") as f:
+                    json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", "")}, f)
+            except Exception:
+                pass
+            self.degisti()
         elif tur == "lisans":
             self.lisans_al(o[1])
         elif tur == "program":
