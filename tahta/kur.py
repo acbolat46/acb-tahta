@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ACB Tahta - tahta kurulumu (kur.sh tarafından root olarak çağrılır)
-import os, re, sys, pwd, grp, json, hmac, hashlib, secrets, shutil, subprocess
+import os, re, sys, pwd, grp, json, hmac, hashlib, secrets, shutil, subprocess, urllib.request, urllib.error
 
 BURASI = os.path.dirname(os.path.abspath(__file__))
 HEDEF = "/opt/acb-tahta"
@@ -172,6 +172,24 @@ def sifresiz_sor(hesap=""):
     return simdi if c not in ("e", "h") else c == "e"
 
 
+def sunucuya_kaydet(g, ad):
+    """Tahtayı ACB merkezi sunucusuna tanıtır; tahtaya özel anahtarları alır."""
+    adres = g["sunucu"].rstrip("/") + "/v1/t/kayit"
+    istek = urllib.request.Request(adres, data=json.dumps({"kurulum": g["kurulum"], "ad": ad}).encode(), method="POST",
+                                   headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(istek, timeout=20) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as h:
+        try:
+            neden = json.loads(h.read().decode()).get("hata", "")
+        except Exception:
+            neden = ""
+        sys.exit(f"\nSunucu kaydı kabul etmedi: {neden or h.code}\nPanelden kurulum paketini yeniden indirip tekrar deneyin.")
+    except Exception as h:
+        sys.exit(f"\nSunucuya ulaşılamadı ({g['sunucu']}).\nTahtanın internete bağlı olduğundan emin olup tekrar deneyin.\nAyrıntı: {h}")
+
+
 def main():
     if os.geteuid() != 0:
         sys.exit("Bu kurulum yönetici yetkisi ister:  sudo bash kur.sh")
@@ -191,13 +209,26 @@ def main():
         ad = ad or varsayilan
         if not ad:
             sys.exit("Tahta adı boş olamaz.")
-        tid = eski["id"] if eski and eski.get("ad") == ad else f"{kisalt(ad)}-{secrets.token_hex(2)}"
-        ayar = {
+        if g.get("sunucu"):
+            if eski and eski.get("sunucu") == g["sunucu"] and eski.get("ad") == ad and eski.get("anahtar"):
+                ayar = dict(eski, p=g["p"])        # aynı tahta yeniden kuruluyor: kaydı korunur
+            else:
+                k = sunucuya_kaydet(g, ad)
+                ayar = {"sunucu": g["sunucu"], "p": g["p"], "id": k["id"], "ad": ad, "okul": k.get("okul", ""),
+                        "anahtar": k["anahtar"], "kod_anahtari": k["kod_anahtari"]}
+                for artik in ("merkez.json", "program.json", "lisans.txt"):
+                    try:
+                        os.unlink(os.path.join(KOK + "/var/lib/acb-tahta", artik))
+                    except OSError:
+                        pass
+        else:
+          tid = eski["id"] if eski and eski.get("ad") == ad else f"{kisalt(ad)}-{secrets.token_hex(2)}"
+          ayar = {
             "u": g["u"], "d": g["d"], "p": g["p"], "os": g["os"],
             "id": tid, "ad": ad,
             "ta": imza(g["ys"], "tahta|" + tid),   # sadece bu tahtaya ait yönetici anahtarı
             "pa": imza(g["ys"], "program"),
-        }
+          }
         os.makedirs(AYAR_DIZIN, exist_ok=True)
         with open(AYAR, "w", encoding="utf-8") as f:
             json.dump(ayar, f, ensure_ascii=False)
