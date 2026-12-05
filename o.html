@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>ACB Tahta</title>
+<style>
+  body { margin:0; font:19px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:#0f1c28; color:#e8f0f6; }
+  header { padding:14px 16px; border-bottom:1px solid #2a4660; font-weight:700; font-size:18px; display:flex; justify-content:space-between; }
+  header span { color:#8fa6b8; font-weight:400; font-size:14px; }
+  main { max-width:520px; margin:0 auto; padding:18px 16px 40px; }
+  .kart { background:#182b3b; border:1px solid #2a4660; border-radius:16px; padding:26px 18px; text-align:center; }
+  .simge { font-size:86px; line-height:1.1; } .durum { font-size:30px; font-weight:800; margin:8px 0; }
+  .not { color:#a9bccb; font-size:17px; margin:10px 0; } .adim { font-size:21px; line-height:1.7; margin:12px 0; text-align:left; display:inline-block; }
+  .kod { font:800 46px ui-monospace,Consolas,monospace; letter-spacing:8px; margin:10px 0; }
+  input { width:100%; font:inherit; font-size:22px; padding:14px; border-radius:12px; border:1px solid #2a4660; background:#0f1c28; color:#fff; box-sizing:border-box; text-align:center; }
+  button { font:inherit; font-size:21px; font-weight:700; border:0; border-radius:12px; padding:16px; width:100%; color:#fff; background:#2f80c9; margin-top:14px; cursor:pointer; }
+  button.tehlike { background:#d2554d; } button.ikincil { background:#2a4660; }
+  .uyari { background:#4a3a14; border:1px solid #8a6d1f; color:#ffe2a6; border-radius:12px; padding:12px 14px; font-size:16px; margin-bottom:14px; text-align:left; }
+  .hata { color:#ffb4ad; font-weight:600; min-height:26px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>ACB Tahta <span id="kim"></span></header>
+<main id="icerik"></main>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const icerik = $("#icerik");
+const kacis = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let API = "https://api.acbtahta.com";
+try { API = localStorage.getItem("acbapi") || API; } catch (e) {}
+let token = null;
+try { token = localStorage.getItem("acbogretmen"); } catch (e) {}
+
+async function api(yol, veri) {
+  const r = await fetch(API + "/v1/g/" + yol, { method: "POST", body: JSON.stringify(veri) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const h = new Error(j.hata || "Sunucuya ulaşılamadı."); h.kod = r.status; throw h; }
+  return j;
+}
+/** WhatsApp, Instagram gibi uygulamaların içindeki tarayıcıda mıyız? Orada yapılan tanım kameradan açılan tarayıcıda görünmez. */
+const uygulamaIci = /WhatsApp|FBAN|FBAV|Instagram|Line\//i.test(navigator.userAgent);
+
+function kart(simge, durum, govde) {
+  icerik.innerHTML = `<div class="kart"><div class="simge" id="simge">${simge}</div><div class="durum" id="durum">${durum}</div>${govde || ""}</div>`;
+}
+const UC_ADIM = `<div class="adim"><b>1.</b> Kamerayı açın<br><b>2.</b> Tahtadaki karekoda tutun<br><b>3.</b> Çıkan yazıya dokunun</div>`;
+
+function tanimsiz(mesaj) {
+  kart("🔑", "Bu telefon tanımlı değil", `<p class="not">${kacis(mesaj || "Okul yöneticinizden tanımlama karekodunu göstermesini isteyin; telefonunuzun kamerasıyla okutmanız yeterli.")}</p>`);
+}
+
+/* ---------- tanımlama ---------- */
+async function katil(kod, ad) {
+  try {
+    const j = await api("katil", ad ? { kod, ad } : { kod });
+    token = j.token; try { localStorage.setItem("acbogretmen", token); } catch (e) {}
+    $("#kim").textContent = j.ad;
+    kart("✅", "Hazır", `<p class="not">Hoş geldiniz <b>${kacis(j.ad)}</b>. Bu telefon <b>${kacis(j.okul)}</b> için tanımlandı. Artık sınıfta yapacağınız tek şey:</p>${UC_ADIM}<p class="not">Bu sayfayı kapatabilirsiniz.</p>`);
+  } catch (e) {
+    if (e.kod === 400 && !ad) return adSor(kod);
+    if (e.kod === 400) { const h = $("#hata"); if (h) h.textContent = e.message; return; }
+    kart("⌛", "Kod geçersiz", `<p class="not">${kacis(e.message)}</p>`);
+  }
+}
+function adSor(kod) {
+  icerik.innerHTML = (uygulamaIci ? `<div class="uyari"><b>Dikkat:</b> Bu sayfa bir uygulamanın içinde açıldı. Sağ üstteki menüden <b>“Tarayıcıda aç”</b>ı seçip öyle devam edin; yoksa tahtadaki karekod bu telefonu tanımaz.</div>` : "") +
+    `<div class="kart"><div class="durum">Adınız ve soyadınız</div><p class="not">Bir kez yazmanız yeterli.</p>
+     <input id="ad" autocomplete="name" placeholder="Ayşe Yılmaz"><button id="tamam">Tamam</button><div class="hata" id="hata"></div></div>`;
+  const gonder = () => { const a = $("#ad").value.trim(); if (a.length < 2) { $("#hata").textContent = "Adınızı ve soyadınızı yazın."; return; } katil(kod, a); };
+  $("#tamam").onclick = gonder;
+  $("#ad").onkeydown = e => { if (e.key === "Enter") gonder(); };
+}
+
+/* ---------- karekodla açma ---------- */
+async function ac(tahta, n) {
+  if (!token) return tanimsiz();
+  const yedek = `<div id="yedek" style="display:none"><p class="not">Tahtanın interneti yok gibi. Tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup bu kodu girin:</p><div class="kod" id="kod"></div></div>
+    <button class="ikincil" id="tekrar" style="display:none">Tekrar dene</button><button class="tehlike" id="kilitle" style="display:none">Dersim bitti, tahtayı kilitle</button>`;
+  kart("⏳", "Tahta açılıyor…", `<p class="not" id="tahtaAd"></p>` + yedek);
+  async function dene() {
+    $("#simge").textContent = "⏳"; $("#durum").textContent = "Tahta açılıyor…"; $("#tekrar").style.display = "none";
+    try {
+      const j = await api("ac", { token, tahta, n });
+      $("#tahtaAd").textContent = j.tahta; $("#kod").textContent = j.kod;
+      if (j.acildi) { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#kilitle").style.display = ""; }
+      else { $("#simge").textContent = "⌨️"; $("#durum").textContent = "Tahta yanıt vermedi"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; }
+    } catch (e) {
+      if (e.kod === 401) { token = null; try { localStorage.removeItem("acbogretmen"); } catch (h) {} return tanimsiz(e.message); }
+      $("#simge").textContent = e.kod ? "⚠️" : "📵"; $("#durum").textContent = e.kod ? "Açılamadı" : "İnternet yok";
+      $("#tahtaAd").textContent = e.kod ? e.message : "Telefonunuzun internetini kontrol edin."; $("#tekrar").style.display = "";
+    }
+  }
+  $("#tekrar").onclick = dene;
+  $("#kilitle").onclick = async () => {
+    try {
+      const j = await api("kilitle", { token, tahta, n });
+      if (j.kilitlendi) { $("#simge").textContent = "🔒"; $("#durum").textContent = "Tahta kilitlendi"; $("#kilitle").style.display = "none"; }
+      else $("#tahtaAd").textContent = "Kilitlenemedi; tahta yanıt vermedi.";
+    } catch (e) { $("#tahtaAd").textContent = e.message; }
+  };
+  dene();
+}
+
+/* ---------- başlangıç ---------- */
+async function basla() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("k")) { history.replaceState(null, "", location.pathname); return katil(h.get("k")); }
+  if (h.get("t") && h.get("n")) { history.replaceState(null, "", location.pathname); return ac(h.get("t"), h.get("n")); }
+  if (!token) return tanimsiz();
+  try {
+    const j = await api("ben", { token });
+    $("#kim").textContent = j.ad;
+    kart("✅", "Hazır", `<p class="not"><b>${kacis(j.ad)}</b> · ${kacis(j.okul)}</p>${UC_ADIM}`);
+  } catch (e) {
+    if (e.kod === 401) { token = null; try { localStorage.removeItem("acbogretmen"); } catch (x) {} return tanimsiz(e.message); }
+    kart("📵", "İnternet yok", `<p class="not">Telefonunuzun internetini kontrol edip sayfayı yenileyin.</p>`);
+  }
+}
+window.addEventListener("hashchange", () => location.reload());
+basla();
+</script>
+</body>
+</html>
