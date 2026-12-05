@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # ACB Tahta - tahta servisi (root olarak çalışır; sırları tutar, ağı dinler, kilide karar verir)
 import os, sys, json, time, hmac, hashlib, secrets, socket, selectors, threading, queue, base64, re
-import subprocess, urllib.request, urllib.parse
+import subprocess, urllib.request, urllib.parse, http.client
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.4.2"
+SURUM = "0.4.4"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -18,7 +18,7 @@ DB_DOSYA_SINIR = 16 * 1024 * 1024
 LISANS_N = 28798159565353262150222235002377816259264742656427277776765654137584945336252952377006825642954475114574739061062347649602702108754566001617805151703462974099036738241210370483996927187343171626859378666424276467790263868492366398515502924254979977600499104768478778507851041693755754340923069808937910347194539885829192565790194129057954813558378294507850288949511153919305752758383082648142993211998581291203807149253125711018446436650787645436850512927761170825603709421238313063091612687165108238498744263779941367622365766277225960574763685388975339351865633303581904978949998869814051240646407771484104898253589
 LISANS_E = 65537
 LISANS_EK_SURE = 7     # bitişten sonra tanınan gün
-YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile")
+YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle")
 
 
 def gunluk(*a):
@@ -39,6 +39,44 @@ def esit(a, b):
 
 def _b64coz(m):
     return base64.urlsafe_b64decode(m + "=" * (-len(m) % 4))
+
+
+def imza_dogrula(metin, imza_b64):
+    """ACB yayıncı anahtarıyla atılmış RSA-2048/SHA-256 imzasını doğrular."""
+    try:
+        m = pow(int.from_bytes(_b64coz(imza_b64), "big"), LISANS_E, LISANS_N).to_bytes(256, "big")
+        beklenen = (b"\x00\x01" + b"\xff" * 202 + b"\x00"
+                    + bytes.fromhex("3031300d060960864801650304020105000420")
+                    + hashlib.sha256(metin.encode("utf-8")).digest())
+        return hmac.compare_digest(m, beklenen)
+    except Exception:
+        return False
+
+
+def surum_sayi(s):
+    try:
+        return tuple(int(x) for x in str(s).split("."))
+    except Exception:
+        return (0,)
+
+
+def surum_listesi_coz(liste, simdiki):
+    """Sitedeki sürüm listesini doğrular. Dönüş: (içerik, None) ya da (None, neden)."""
+    if not isinstance(liste, dict) or not imza_dogrula(str(liste.get("v", "")), str(liste.get("i", ""))):
+        return None, "imza geçersiz"
+    try:
+        v = json.loads(liste["v"])
+        dosyalar = v["dosyalar"]
+        for f in dosyalar:
+            if f["ad"] != guvenli_ad(f["ad"]) or not re.fullmatch(r"[0-9a-f]{64}", f["sha"]):
+                return None, "liste bozuk"
+    except Exception:
+        return None, "liste bozuk"
+    if surum_sayi(v.get("surum")) <= surum_sayi(simdiki):
+        return None, "zaten güncel"          # eski sürüme düşürme de böylece engellenir
+    if not {"kur.py", "guncelle.py", "acb_tahta_servis.py", "acb_tahta_ekran.py"} <= {f["ad"] for f in dosyalar}:
+        return None, "liste eksik"
+    return v, None
 
 
 def lisans_dogrula(metin, u):
@@ -123,6 +161,52 @@ def olaylar(program, gun):
     return sorted(o)
 
 
+class KaliciBaglanti:
+    """Veritabanına açık tutulan tek bağlantı. Sık yoklamada her seferinde yeniden bağlanmayı (ve boşa
+    harcanan internet kotasını) önler. Vekil sunucu kullanılan ağlarda devre dışı kalır."""
+
+    def __init__(self, taban):
+        u = urllib.parse.urlparse(taban)
+        self.https = u.scheme == "https"
+        self.sunucu = u.netloc
+        self.c = None
+        try:
+            vekil = urllib.request.getproxies().get(u.scheme)
+            self.kullanilabilir = not vekil or bool(urllib.request.proxy_bypass(u.hostname))
+        except Exception:
+            self.kullanilabilir = True
+
+    def kapat(self):
+        try:
+            if self.c:
+                self.c.close()
+        except Exception:
+            pass
+        self.c = None
+
+    def al(self, yol):
+        """GET; JSON döndürür. Hata olursa bir kez yeniden bağlanıp dener, yine olmazsa istisna atar."""
+        if not self.kullanilabilir:
+            raise IOError("vekil")
+        for deneme in (0, 1):
+            try:
+                if self.c is None:
+                    sinif = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
+                    self.c = sinif(self.sunucu, timeout=8)
+                self.c.request("GET", yol, headers={"Connection": "keep-alive"})
+                r = self.c.getresponse()
+                govde = r.read()
+                if r.status != 200:
+                    raise IOError("durum %s" % r.status)
+                if (r.getheader("Connection") or "").lower() == "close" or r.version < 11:
+                    self.kapat()
+                return json.loads(govde.decode() or "null")
+            except Exception:
+                self.kapat()
+                if deneme:
+                    raise
+
+
 class Servis:
     def __init__(self):
         with open(AYAR, encoding="utf-8") as f:
@@ -150,9 +234,18 @@ class Servis:
         self.kuyruk = queue.Queue()
         self.indir_kuyruk = queue.Queue()
         self.uyan = threading.Event()
+        self.guncelleme = ""                     # panelde görünen güncelleme durumu
+        try:
+            with open(VERI + "/guncelleme.json", encoding="utf-8") as f:
+                g = json.load(f)
+            if g.get("sonuc") != "tamam":
+                self.guncelleme = f"{g.get('surum')}: {g.get('sonuc')}"
+        except Exception:
+            pass
         self.durum_gonder = True
         self.komut_cek = True
         self.yenile_iste = True
+        self.baglanti = KaliciBaglanti(self.a["u"])
         for d in ("gorsel", "gelen", "video"):
             os.makedirs(os.path.join(VERI, d), exist_ok=True)
         try:
@@ -217,7 +310,7 @@ class Servis:
             try:
                 istek = urllib.request.Request(self.url(f"tahta/{self.tid}/komut"),
                                                headers={"Accept": "text/event-stream"})
-                with urllib.request.urlopen(istek, timeout=75) as r:
+                with urllib.request.urlopen(istek, timeout=45) as r:
                     olay = None
                     while True:
                         s = r.readline()
@@ -243,7 +336,7 @@ class Servis:
                 try:
                     self.http(f"tahta/{self.tid}/durum", "PATCH", {
                         "ad": self.a["ad"], "k": self.kilitli and self.etkin(), "n": self.yn, "y": bool(self.yayin),
-                        "l": self.etkin(),
+                        "l": self.etkin(), "g": self.guncelleme,
                         "ip": yerel_ip(), "s": {".sv": "timestamp"}, "v": SURUM})
                     yeni = True
                 except Exception:
@@ -251,11 +344,21 @@ class Servis:
                 if yeni != self.ag:
                     self.ag = yeni
                     self.kuyruk.put(("yayinla",))
-            if self.komut_cek or simdi - t_komut > 20:   # akış kesilirse yedek yoklama
+            # Canlı akış okul ağında gecikebilir ya da sessizce kopabilir. Bu yüzden tahta kilitliyken
+            # (öğretmenin karekod okutmasını beklerken) komut 4 saniyede bir ayrıca yoklanır.
+            # Sık yoklama yalnızca okul saatlerinde yapılır; gece açık unutulan tahta internet kotasını yemesin.
+            okul_saati = 7 <= datetime.now().hour < 19
+            aralik = 4 if (self.kilitli and self.etkin() and (okul_saati or TEST)) else 20
+            if self.komut_cek or simdi - t_komut > aralik:
                 self.komut_cek = False
                 t_komut = simdi
+                yol = urllib.parse.urlparse(self.url(f"tahta/{self.tid}/komut")).path
                 try:
-                    self.kuyruk.put(("komut", self.http(f"tahta/{self.tid}/komut")))
+                    try:
+                        veri = self.baglanti.al(yol)
+                    except Exception:
+                        veri = self.http(f"tahta/{self.tid}/komut")
+                    self.kuyruk.put(("komut", veri))
                 except Exception:
                     pass
             if self.yenile_iste or simdi - t_program > 60:
@@ -275,6 +378,9 @@ class Servis:
         while True:
             is_ = self.indir_kuyruk.get()
             try:
+                if is_[0] == "guncelle":
+                    self.guncelle()
+                    continue
                 if is_[0] == "gorsel":
                     _, hedef, e = is_
                     veri = self.db_dosya(e["fid"], e["sha"])
@@ -295,8 +401,59 @@ class Servis:
                     self.kuyruk.put((tur + "-hazir", yol, ad))
             except Exception as h:
                 gunluk("İndirme hatası:", h)
+                if is_[0] == "guncelle":
+                    self.guncelleme_durum("hata: " + str(h)[:80])
                 if is_[0] == "gorsel":
                     self.kuyruk.put(("gorsel-hata", is_[1], is_[2].get("sha")))
+
+    # ---------- uzaktan güncelleme ----------
+    def guncelleme_durum(self, metin):
+        self.guncelleme = metin
+        gunluk("Güncelleme:", metin or "bitti")
+        self.durum_gonder = True
+        self.uyan.set()
+
+    def site_indir(self, adres):
+        if not (adres.startswith("https://") or TEST):
+            raise ValueError("güncelleme yalnızca https adresinden alınır")
+        with urllib.request.urlopen(urllib.request.Request(adres, headers={"Cache-Control": "no-cache"}), timeout=30) as r:
+            veri = r.read(8 * 1024 * 1024 + 1)
+        if len(veri) > 8 * 1024 * 1024:
+            raise ValueError("dosya beklenenden büyük")
+        return veri
+
+    def guncelle(self):
+        """Panelin bulunduğu siteden imzalı sürümü indirir, doğrular ve kurulumu ayrı bir birimde başlatır."""
+        taban = self.a["p"].split("#")[0].split("?")[0].rsplit("/", 1)[0] + "/tahta/"
+        self.guncelleme_durum("denetleniyor")
+        v, neden = surum_listesi_coz(json.loads(self.site_indir(taban + "liste.json").decode("utf-8")), SURUM)
+        if not v:
+            self.guncelleme_durum("" if neden == "zaten güncel" else "hata: " + neden)
+            return
+        self.guncelleme_durum("indiriliyor")
+        dizin = os.path.join(VERI, "guncelleme-" + guvenli_ad(v["surum"]))
+        subprocess.call(["rm", "-rf", dizin])
+        os.makedirs(dizin)
+        for f in v["dosyalar"]:
+            veri = self.site_indir(taban + urllib.parse.quote(f["ad"]))
+            if not esit(hashlib.sha256(veri).hexdigest(), f["sha"]):
+                raise ValueError("dosya özeti tutmuyor: " + f["ad"])
+            yol = os.path.join(dizin, f["ad"])
+            with open(yol, "wb") as h:
+                h.write(veri)
+            os.chmod(yol, 0o755 if f.get("calisir") else 0o644)
+        for f in v["dosyalar"]:                      # bozuk bir Python dosyası kurulmadan yakalansın
+            if f["ad"].endswith(".py"):
+                with open(os.path.join(dizin, f["ad"]), encoding="utf-8") as h:
+                    compile(h.read(), f["ad"], "exec")
+        self.guncelleme_durum("kuruluyor")
+        komut = ["systemd-run", "--unit=acb-tahta-guncelle-%d" % int(time.time()), "--collect",
+                 "/usr/bin/python3", os.path.join(dizin, "guncelle.py"), v["surum"]]
+        if TEST:
+            with open(os.path.join(VERI, "guncelleme-komutu.json"), "w") as h:
+                json.dump(komut, h)
+            return
+        subprocess.Popen(komut)
 
     # ---------- durum ----------
     def qr_yenile(self):
@@ -326,6 +483,7 @@ class Servis:
 
     def durum(self):
         return {"k": self.kilitli and self.etkin(), "ad": self.a["ad"], "ag": self.ag, "hata": self.hata,
+                "p": self.a["p"], "v": SURUM,
                 "qr": f"{self.a['p']}#t={self.tid}&n={self.qr[0]}",
                 "bekle": max(0, int(self.bekle - time.time())),
                 "gorsel": self.gorsel["kilit"], "duvar": self.gorsel["duvar"],
@@ -408,8 +566,8 @@ class Servis:
             self.yn = secrets.token_hex(8)     # aynı komut tekrar kullanılamaz
             self.durum_gonder = True
             self.uyan.set()
-            if not self.etkin() and e != "yenile":
-                return                         # lisans yokken yalnızca "yenile" işlenir
+            if not self.etkin() and e not in ("yenile", "guncelle"):
+                return                         # lisans yokken yalnızca "yenile" ve "guncelle" işlenir
             try:
                 x = json.loads(xs) if xs else {}
             except Exception:
@@ -424,6 +582,8 @@ class Servis:
             elif e == "yenile":
                 self.yenile_iste = True
                 self.uyan.set()
+            elif e == "guncelle":
+                self.indir_kuyruk.put(("guncelle",))
             elif e == "durdur":
                 self.yayin_bitir()
             elif e == "dosya":

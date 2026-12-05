@@ -13,7 +13,18 @@ try:
 except ImportError:
     qrcode = None
 
+SURUM = "0.4.4"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
+
+
+def diskteki_surum():
+    """Diskteki kilit ekranı dosyasının sürümü (uzaktan güncellemeden sonra çalışandan farklı olabilir)."""
+    try:
+        with open(os.path.abspath(__file__), encoding="utf-8") as f:
+            m = re.search(r'^SURUM = "([^"]+)"', f.read(), re.M)
+        return m.group(1) if m else SURUM
+    except Exception:
+        return SURUM
 ONBELLEK = os.path.join(os.path.expanduser("~"), ".cache", "acb-tahta")
 VIDEO_UZANTI = (".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".mpg", ".mpeg")
 
@@ -89,6 +100,23 @@ def ekran_koruyucu_kilidini_kapat():
             pass
 
 
+def youtube_adresi(adres, panel=""):
+    """YouTube bağlantısını, videoyu kendiliğinden ve ekranı doldurarak oynatan adrese çevirir.
+    Panel sitesindeki oynat.html sayfası videoyu gömülü oynatır; video gömülmeye kapalıysa kendisi
+    YouTube'un normal sayfasına geçer. Panel adresi bilinmiyorsa doğrudan normal sayfa açılır.
+    YouTube bağlantısı değilse None döner."""
+    m = re.search(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)([\w\-]{6,20})", adres)
+    if not m:
+        return None
+    kimlik = m.group(1)
+    z = re.search(r"[?&#](?:t|start)=(\d+)", adres)
+    basla = z.group(1) if z else ""
+    if panel.startswith("https://"):
+        taban = panel.split("#")[0].split("?")[0].rsplit("/", 1)[0] + "/"
+        return f"{taban}oynat.html?v={kimlik}" + (f"&t={basla}" if basla else "")
+    return f"https://www.youtube.com/watch?v={kimlik}&autoplay=1" + (f"&t={basla}s" if basla else "")
+
+
 def oynatici_komutu(y):
     """(komut, izlenebilir) döndürür. izlenebilir: süreç kapanınca yayın bitti sayılabilir mi."""
     profil = f"/tmp/acb-tahta-yayin-{os.getuid()}"
@@ -97,9 +125,9 @@ def oynatici_komutu(y):
         video = True
     else:
         hedef = y.get("url", "")
-        m = re.search(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)([\w\-]{6,20})", hedef)
+        m = youtube_adresi(hedef, y.get("p", ""))
         if m:
-            hedef = f"https://www.youtube.com/watch_popup?v={m.group(1)}&autoplay=1"
+            hedef = m
         video = (not m) and hedef.split("?")[0].lower().endswith(VIDEO_UZANTI)
     if video:
         if shutil.which("mpv"):
@@ -310,6 +338,11 @@ class Ekran:
     # ---------- görünüm ----------
     def uygula(self):
         d = self.durum
+        if d.get("v") and d["v"] != SURUM and diskteki_surum() != SURUM:
+            # Program uzaktan güncellendi: yeni kilit ekranı yüklensin diye çık (başlatıcı 1 sn'de yeniden açar)
+            self.oynatici_durdur()
+            Gtk.main_quit()
+            return
         self.e_baslik.set_text(d.get("ad") or "ACB Tahta")
         if d.get("bekle"):
             self.e_hata.set_text(f"{d.get('hata', '')} — {d['bekle']} sn bekleyin")
@@ -379,7 +412,7 @@ class Ekran:
             self.oynatici_durdur()
             self.yayin_id = yid
             if y:
-                self.oynatici_baslat(y)
+                self.oynatici_baslat(dict(y, p=d.get("p", "")))
 
         if d.get("k", True) and not y:
             self.kilitle_goster()

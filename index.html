@@ -325,6 +325,9 @@ function panelCiz() {
     <div class="sira" style="margin-bottom:10px"><button class="ikincil" id="hepSec">Tümünü seç</button><button class="ikincil" id="secimSil">Seçimi kaldır</button>
       <span class="not" style="margin:0">İşlemler: <span class="hedef" id="hedefYazi">tüm tahtalar</span></span></div>
     <div class="izgara" id="liste"><div class="not">Yükleniyor…</div></div>
+    <div class="kart" id="guncelKutu" style="display:none;margin-top:12px;border-color:#d9a441">
+      <b id="guncelBaslik"></b><p class="not" id="guncelYazi" style="margin:4px 0 10px"></p>
+      <button id="guncelDugme">Tahtaları güncelle</button></div>
     <div class="dev"><button class="tehlike" data-toplu="kilitle"><span class="simge">🔒</span><span data-yazi="kilitle">Hepsini kilitle</span></button>
       <button class="yesil" data-toplu="ac"><span class="simge">🔓</span><span data-yazi="ac">Hepsini aç</span></button>
       <button class="ikincil" data-toplu="kapat" data-onay="1"><span class="simge">⏻</span><span data-yazi="kapat">Hepsini kapat</span></button></div>
@@ -399,6 +402,8 @@ function panelCiz() {
   digerAc(digerAcik);
   $("#digerDugme").onclick = () => { digerAcik = !digerAcik; digerAc(digerAcik); };
   $("#ogrKarekod").onclick = ogretmenKarekodu;
+  $("#guncelDugme").onclick = () => komutGonder(eskiTahtalar(), "guncelle");
+  siteSurumuAl().then(guncelKutuCiz);
   $("#hepSec").onclick = () => { Object.keys(tahtalar).forEach(k => tahtalar[k].durum && secili.add(k)); listeCiz(); };
   $("#secimSil").onclick = () => { secili.clear(); listeCiz(); };
   $("#videoAdresOynat").onclick = () => {
@@ -480,8 +485,33 @@ async function yenile() {
   listeCiz();
 }
 
+/** "0.4.10" > "0.4.9" doğru çıksın diye sayısal karşılaştırma. */
+function surumKarsilastir(a, b) {
+  const x = String(a || "0").split(".").map(Number), y = String(b || "0").split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const f = (x[i] || 0) - (y[i] || 0); if (f) return f > 0 ? 1 : -1; }
+  return 0;
+}
+let siteSurumu = null;
+async function siteSurumuAl() {
+  if (YEREL) return;
+  try { siteSurumu = (await (await fetch(new URL("tahta/liste.json", location.href), { cache: "no-store" })).json()).surum; } catch (e) {}
+}
+const eskiTahtalar = () => !siteSurumu ? [] : Object.keys(tahtalar).filter(k => tahtalar[k].durum && surumKarsilastir(siteSurumu, tahtalar[k].durum.v) > 0);
+function guncelKutuCiz() {
+  const kutu = $("#guncelKutu"); if (!kutu) return;
+  const eski = eskiTahtalar(), acik = eski.filter(k => cevrimici(tahtalar[k]));
+  kutu.style.display = eski.length ? "" : "none";
+  if (!eski.length) return;
+  $("#guncelBaslik").textContent = `Yeni sürüm hazır: ${siteSurumu}`;
+  $("#guncelYazi").textContent = `${eski.length} tahta eski sürümde` + (acik.length < eski.length ? `; ${eski.length - acik.length} tanesi şu an kapalı, açılınca güncelleyebilirsiniz.` : ".") +
+    " Güncelleme 1–2 dakika sürer; tahtada ders varsa kesilmez, kilit ekranı kısa süre yenilenir.";
+  $("#guncelDugme").disabled = !acik.length;
+  $("#guncelDugme").textContent = acik.length ? `${acik.length} tahtayı güncelle` : "Açık tahta yok";
+}
+
 function listeCiz() {
   const liste = $("#liste"); if (!liste) return;
+  guncelKutuCiz();
   for (const k of Array.from(secili)) if (!tahtalar[k] || !tahtalar[k].durum) secili.delete(k);
   $("#hedefYazi").textContent = secili.size ? Array.from(secili).map(adi).sort().join(", ") : "tüm tahtalar";
   const on = secili.size ? "Seçilileri " : "Hepsini ";
@@ -490,7 +520,7 @@ function listeCiz() {
   if (!kimlikler.length) { liste.innerHTML = `<div class="not">Henüz tahta yok. Kurulum dosyasını indirip tahtalara kurun.</div>`; return; }
   liste.innerHTML = kimlikler.map(k => {
     const t = tahtalar[k], var_ = cevrimici(t);
-    const rozet = !var_ ? `<span class="rozet yok">Kapalı</span>` : t.durum.l === false ? `<span class="rozet yok">Lisans bekliyor</span>` : t.durum.y ? `<span class="rozet yayin">Yayında</span>`
+    const rozet = !var_ ? `<span class="rozet yok">Kapalı</span>` : t.durum.g ? `<span class="rozet yayin">Güncelleme: ${kacis(t.durum.g)}</span>` : t.durum.l === false ? `<span class="rozet yok">Lisans bekliyor</span>` : t.durum.y ? `<span class="rozet yayin">Yayında</span>`
       : t.durum.k ? `<span class="rozet kilitli">Kilitli</span>` : `<span class="rozet acik">Açık</span>`;
     const sil = var_ ? "" : `<div style="margin-top:8px"><button class="ikincil" data-sil="${kacis(k)}" style="padding:5px 9px;font-size:13px">Listeden sil</button></div>`;
     return `<div class="kart tahta ${secili.has(k) ? "secili" : ""}" data-k="${kacis(k)}"><div class="isaret"></div><div class="ad">${kacis(adi(k))}</div>${rozet}${sil}</div>`;

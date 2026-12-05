@@ -194,6 +194,7 @@
     <tr><td><b>Görsel göstermek</b></td><td>Görseli seçin; <span class="kod">Kilit ekranı</span>, <span class="kod">Duvar kâğıdı</span> ya da <span class="kod">İkisi de</span>'yi işaretleyin, gönderin. İkisine ayrı görsel için iki kez gönderin.</td></tr>
     <tr><td><b>Dosya göndermek</b></td><td>Dosyayı seçin, gönderin. Tahtanın masaüstündeki <span class="kod">ACB Gelenler</span> klasörüne iner; dersi kesmez.</td></tr>
     <tr><td><b>Video izletmek</b></td><td>YouTube adresini yapıştırıp <span class="kod">Oynat</span>'a basın ya da kendi dosyanızı seçip <span class="kod">Gönder ve oynat</span>'a basın. Video her şeyin üstünde tam ekran oynar.</td></tr>
+    <tr><td><b>Tahtaları güncellemek</b></td><td>Yeni sürüm çıktığında ana ekranda sarı çerçeveli <span class="kod">Yeni sürüm hazır</span> kutusu belirir. <span class="kod">Tahtaları güncelle</span>'ye basın. Kapalı tahtalar açılınca kutu yeniden çıkar.</td></tr>
     <tr><td><b>Videoyu bitirmek</b></td><td><span class="kod">Yayını durdur</span>. Tahta önceki durumuna döner.</td></tr>
   </table>
 
@@ -247,7 +248,7 @@
   <h3>Bakım</h3>
   <table>
     <tr><th>İş</th><th>Nasıl</th></tr>
-    <tr><td><b>Yeni sürüme güncelleme</b></td><td>Yeni <span class="kod">tahta</span> klasöründeki kurulum simgesini çalıştırın. Klasörde <span class="kod">acb-tahta.json</span> yoksa mevcut ayarlar korunur.</td></tr>
+    <tr><td><b>Yeni sürüme güncelleme</b></td><td>Tahtanın başına gitmeniz gerekmez. Panelde sarı çerçeveli <span class="kod">Yeni sürüm hazır</span> kutusu çıkınca <span class="kod">Tahtaları güncelle</span>'ye basın; açık tahtalar 1–2 dakikada kendini günceller.</td></tr>
     <tr><td><b>Yönetici hesabına geçme</b></td><td>Tahtayı açın (panelden ya da karekodla), öğretmen oturumunu kapatın, giriş ekranında yönetici hesabını seçip şifresini yazın. Yönetici hesabında kilit ekranı çıkmaz.</td></tr>
     <tr><td><b>Şifreli açılışa dönme</b></td><td>Kurulum simgesini yeniden çalıştırın, şifre sorusuna <span class="kod">H</span> yazın.</td></tr>
     <tr><td><b>Programı kaldırma</b></td><td>Uçbirimde: <span class="kod">sudo bash /opt/acb-tahta/kaldir.sh</span></td></tr>
@@ -283,6 +284,8 @@
     <p>Okuldaki bilgisayarda paneli dosyadan açıp gönderin: <a href="#yonetici">Yönetici</a> bölümünde “okul ağı kipi”.</p></details>
   <details><summary>Paneli açtığım tarayıcıda yönetici ekranı gelmiyor</summary>
     <p>O tarayıcıda yönetici bağlantınızı bir kez açın. Bağlantıyı kaybettiyseniz, yönetici olan başka bir cihazınızdan “Yönetici bağlantısını kopyala” ile yeniden alın.</p></details>
+  <details><summary>Tahtada “Güncelleme: geri alındı” yazıyor</summary>
+    <p>Yeni sürüm o tahtada düzgün açılmadığı için tahta kendiliğinden önceki sürüme dönmüştür ve çalışmaya devam eder. Bir kez daha <b>Tahtaları güncelle</b>'ye basın; yine olursa <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p></details>
   <details><summary>Öğretmen bağlantısı öğrencilerin eline geçti</summary>
     <p>Öğrenciler tahtaları karekodla açabilir; uzaktan yönetemez, dosya ya da video gönderemezler. Kalıcı çözüm: panelde yeni okul oluşturmak, yeni <span class="kod">acb-tahta.json</span> ile tahtalara kurulumu yeniden çalıştırmak ve öğretmenlere yeni bağlantıyı göndermek.</p></details>
   <details><summary>Video başladı ama öğrenciler kapattı</summary>
