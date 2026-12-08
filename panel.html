@@ -30,6 +30,8 @@
   input[type=text], input[type=url], input[type=time], input[type=email], input[type=password], textarea { width:100%; font:inherit; padding:10px; border-radius:9px; border:1px solid var(--cizgi); background:#0f1c28; color:var(--yazi); }
   input[type=file] { width:100%; color:var(--soluk); font:inherit; margin:6px 0; }
   textarea { min-height:170px; font-family:ui-monospace,Consolas,monospace; }
+  select { font:inherit; padding:8px; border-radius:9px; border:1px solid var(--cizgi); background:#0f1c28; color:var(--yazi); }
+  .panoSatir { display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--cizgi); } .panoSatir span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   label { display:block; margin:10px 0 4px; color:var(--soluk); font-size:14px; }
   .secenek label { display:inline-flex; gap:5px; align-items:center; margin:4px 12px 4px 0; color:var(--yazi); }
   .not { color:var(--soluk); font-size:14px; line-height:1.5; margin:8px 0; }
@@ -162,6 +164,18 @@ async function panelGoster() {
 
     <button class="ac-kapa" id="digerDugme">Diğer işlemler ▾</button>
     <div id="diger" style="display:none">
+    <h2>Duyuru ve acil durum</h2><div class="kart">
+      <label>Tahtalarda büyük harflerle görünecek duyuru</label>
+      <textarea id="duyuruMetin" maxlength="300" style="min-height:74px;font-family:inherit" placeholder="Örnek: 3-B sınıfı müdür yardımcısına gelsin"></textarea>
+      <div class="sira" style="margin-top:10px"><span class="not" style="margin:0">Ekranda kalsın:</span>
+        <select id="duyuruSn"><option value="60">1 dakika</option><option value="300">5 dakika</option><option value="900">15 dakika</option></select>
+        <button id="duyuruGonder">Duyuruyu gönder</button><button class="ikincil" id="duyuruKaldir">Duyuruyu kaldır</button></div>
+      <p class="not">Seçili tahtalarda (seçim yoksa hepsinde) görünür. Açık tahtada öğretmen “Tamam, gördüm” diyerek kapatabilir.</p>
+      <label style="margin-top:16px">Acil durumda tahtalarda yazacak yazı</label>
+      <input type="text" id="acilMetin" maxlength="300" value="ACİL DURUM! Öğretmeninizin yönlendirmesiyle binayı sakin şekilde boşaltın.">
+      <div class="sira esit" style="margin-top:10px"><button class="tehlike" id="acilBaslat" style="padding:16px;font-size:19px">🚨 ACİL DURUM YAYINI BAŞLAT</button><button class="ikincil" id="acilBitir">Acil durumu bitir</button></div>
+      <p class="not">Bütün tahtalarda kırmızı ekran ve uyarı sesi başlar; siz bitirene kadar (en çok 15 dakika) sürer. Tatbikatlarda da kullanılabilir.</p>
+    </div>
     <div class="ikili">
       <div><h2>Video izlet</h2><div class="kart">
         <label>YouTube ya da başka bir internet adresi</label><input type="url" id="videoAdres" placeholder="https://www.youtube.com/watch?v=...">
@@ -174,6 +188,12 @@ async function panelGoster() {
         <input type="file" id="gorselDosya" accept="image/*">
         <div class="secenek"><label><input type="radio" name="gh" value="kilit" checked>Kilit ekranı</label><label><input type="radio" name="gh" value="duvar">Duvar kâğıdı</label><label><input type="radio" name="gh" value="ikisi">İkisi de</label></div>
         <div class="sira esit" style="margin-top:8px"><button id="gorselGonder">Görseli gönder</button><button class="ikincil" id="gorselKaldir">Görseli kaldır</button></div>
+        <h2 style="margin-top:18px">Teneffüs panosu</h2>
+        <p class="not" style="margin-top:0">Kilit ekranında sırayla dönen görseller: nöbetçi öğretmenler, yemek listesi, belirli gün ve haftalar… Bütün tahtalarda görünür. En çok 12 görsel.</p>
+        <input type="file" id="panoDosya" accept="image/*" multiple>
+        <div class="sira"><button id="panoEkle">Panoya ekle</button><span class="not" style="margin:0">Her görsel</span>
+          <select id="panoSn"><option value="5">5</option><option value="10" selected>10</option><option value="20">20</option><option value="30">30</option><option value="60">60</option></select><span class="not" style="margin:0">saniye</span></div>
+        <div id="panoListe" style="margin-top:8px"></div>
         <h2 style="margin-top:18px">Dosya gönder</h2><input type="file" id="dosya">
         <div class="sira esit"><button id="dosyaGonder">Dosyayı gönder</button></div>
         <p class="not">Dosya, tahtanın masaüstündeki <b>ACB Gelenler</b> klasörüne iner. En fazla 100 MB.</p>
@@ -238,6 +258,15 @@ async function panelGoster() {
   $("#kayitGoster").onclick = kayitlariGoster;
   $("#sayBaslat").onclick = () => { const dk = parseFloat($("#sayDk").value.trim().replace(",", ".")); if (!(dk > 0 && dk <= 240)) return bildir("Süre 1 ile 240 dakika arasında olmalı"); komut("sayac", { sn: Math.round(dk * 60), tam: true }); };
   $("#sayDur").onclick = () => komut("sayac-dur");
+  $("#duyuruGonder").onclick = () => { const m = $("#duyuruMetin").value.trim(); if (!m) return bildir("Önce duyuruyu yazın"); komut("duyuru", { metin: m, sn: +$("#duyuruSn").value }); };
+  $("#duyuruKaldir").onclick = () => komut("duyuru-kapat");
+  $("#acilBaslat").onclick = e => ikiAdim(e.currentTarget, "acilyayin", "Emin misiniz? Başlatmak için tekrar dokunun", () => {
+    const m = $("#acilMetin").value.trim(); if (!m) return bildir("Acil durum yazısı boş olamaz");
+    komut("duyuru", { metin: m, acil: true }, "*");
+  });
+  $("#acilBitir").onclick = () => komut("duyuru-kapat", undefined, "*");
+  $("#panoEkle").onclick = panoEkle;
+  $("#panoSn").onchange = () => { pano.sn = +$("#panoSn").value; panoKaydet(); };
   $("#acilYenile").onclick = e => ikiAdim(e.target, "acil", "Emin misiniz? Eski kod geçersiz olur", async () => {
     try { okul.acil = (await api("acil", {})).acil; lisansCiz(); bildir("Acil durum kodu değişti; yenisini not edin"); } catch (h) { bildir(h.message); }
   });
@@ -246,7 +275,7 @@ async function panelGoster() {
     try { await api("sifre", { eski: $("#eskiSifre").value, yeni: $("#yeniSifre").value }); $("#eskiSifre").value = $("#yeniSifre").value = ""; bildir("Şifre değiştirildi"); }
     catch (e) { bildir(e.message); }
   };
-  lisansCiz(); listeCiz(); ogretmenleriCiz(); programYukle();
+  lisansCiz(); listeCiz(); ogretmenleriCiz(); programYukle(); panoYukle();
   fetch(new URL("tahta/liste.json", siteTabani()), { cache: "no-store" }).then(r => r.json()).then(l => { siteSurumu = l.surum; listeCiz(); }).catch(() => {});
   clearInterval(yoklama);
   yoklama = setInterval(() => { if (!document.hidden) yenile(); }, 3000);
@@ -265,8 +294,8 @@ function lisansCiz() {
 }
 
 function ikiAdim(el, anahtar, uyari, is) {
-  if (onay[anahtar]) { delete onay[anahtar]; is(); return; }
-  onay[anahtar] = true; const eski = el.textContent; el.textContent = uyari;
+  if (onay[anahtar]) { delete onay[anahtar]; if (el.isConnected && el.dataset.asil !== undefined) el.textContent = el.dataset.asil; is(); return; }
+  onay[anahtar] = true; const eski = el.textContent; el.dataset.asil = eski; el.textContent = uyari;
   setTimeout(() => { if (onay[anahtar]) { delete onay[anahtar]; if (el.isConnected) el.textContent = eski; } }, 4000);
 }
 const hedefler = () => secili.size ? tahtalar.filter(t => secili.has(t.id)).map(t => t.id) : "*";
@@ -417,6 +446,32 @@ async function gorselYaz(fid) {
   catch (e) { bildir(e.message); }
 }
 
+/* ---------- teneffüs panosu ---------- */
+let pano = { sn: 10, liste: [] };
+async function panoYukle() { try { pano = await api("pano"); $("#panoSn").value = String(pano.sn); panoCiz(); } catch (e) {} }
+function panoCiz() {
+  const k = $("#panoListe"); if (!k) return;
+  k.innerHTML = !pano.liste.length ? `<p class="not">Panoda görsel yok.</p>` : pano.liste.map((g, i) =>
+    `<div class="panoSatir"><b>${i + 1}.</b><span>${kacis(g.ad)}</span>${i ? `<button class="ikincil kucuk" data-yukari="${i}">↑</button>` : ""}<button class="ikincil kucuk" data-panosil="${i}">Sil</button></div>`).join("");
+  k.querySelectorAll("[data-panosil]").forEach(b => b.onclick = () => { pano.liste.splice(+b.dataset.panosil, 1); panoKaydet(); });
+  k.querySelectorAll("[data-yukari]").forEach(b => b.onclick = () => { const i = +b.dataset.yukari; [pano.liste[i - 1], pano.liste[i]] = [pano.liste[i], pano.liste[i - 1]]; panoKaydet(); });
+}
+async function panoKaydet() {
+  try { await api("pano", { liste: pano.liste.map(g => g.fid), sn: pano.sn }); panoCiz(); bildir("Pano güncellendi"); }
+  catch (e) { bildir(e.message, true); panoYukle(); }
+}
+async function panoEkle() {
+  const dosyalar = Array.from($("#panoDosya").files); if (!dosyalar.length) return bildir("Önce görsel seçin");
+  if (pano.liste.length + dosyalar.length > 12) return bildir("Panoda en çok 12 görsel olabilir");
+  try {
+    for (const d of dosyalar) {
+      const f = await yukle(await resmiKucult(d), d.name.replace(/\.[^.]*$/, "") + ".jpg");
+      pano.liste.push({ fid: f.fid, ad: f.ad });
+    }
+    $("#panoDosya").value = ""; await panoKaydet();
+  } catch (e) { bildir(e.message, true); panoYukle(); }
+}
+
 /* ---------- ders saatleri ---------- */
 async function programYukle() {
   try {
@@ -457,7 +512,7 @@ async function paketIndir() {
 /* ---------- kayıtlar ---------- */
 async function kayitlariGoster() {
   try {
-    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi" };
+    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi", acil: "Acil durum yayını başlattı" };
     $("#kayitlar").innerHTML = !k.length ? `<p class="not">Son 7 günde kayıt yok.</p>` :
       `<table><tr><th>Zaman</th><th>Tahta</th><th>Kim</th><th>İşlem</th></tr>` +
       k.map(x => `<tr><td>${new Date(x.zaman * 1000).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td><td>${kacis(x.tahta)}</td><td>${kacis(x.kim)}</td><td>${ad[x.eylem] || kacis(x.eylem)}</td></tr>`).join("") + `</table>`;
