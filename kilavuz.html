@@ -4,319 +4,274 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ACB Tahta — Kurulum ve Kullanım Kılavuzu</title>
+<meta name="description" content="ACB Tahta kılavuzu: öğretmenler için karekodla tahta açma, yöneticiler için panel kullanımı ve Pardus ETAP tahtalara kurulum adımları.">
+<link rel="canonical" href="https://acbtahta.com/kilavuz.html">
+<link rel="icon" href="data:,">
 <style>
-  :root {
-    --zemin:#f4f7fa; --kagit:#ffffff; --yazi:#16242f; --soluk:#5d7183; --cizgi:#dbe4ec;
-    --lacivert:#10202e; --mavi:#1f6fb5; --mavi-acik:#e6f1fb; --yesil:#1f8a5b; --yesil-acik:#e4f5ec;
-    --turuncu:#b86a00; --turuncu-acik:#fff3df; --mor:#6a4bc4;
-  }
+  :root { --lacivert:#10283f; --mavi:#1f6fb5; --acik:#f4f8fb; --yazi:#16242f; --soluk:#566b7c; --cizgi:#dbe5ed; --sari:#fff4d6; --sariCizgi:#e8c468; }
   * { box-sizing:border-box; }
-  html { scroll-behavior:smooth; }
-  body { margin:0; background:var(--zemin); color:var(--yazi); line-height:1.6;
-         font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif; font-size:17px; }
-  header { background:var(--lacivert); color:#fff; padding:28px 18px 0; }
-  .ic { max-width:860px; margin:0 auto; }
-  header h1 { margin:0; font-size:28px; letter-spacing:.2px; }
-  header p { margin:6px 0 20px; color:#a9c0d3; }
-  nav { display:flex; gap:6px; overflow-x:auto; -webkit-overflow-scrolling:touch; }
-  nav button { flex:0 0 auto; font:inherit; font-weight:600; border:0; cursor:pointer; padding:12px 16px;
-               border-radius:12px 12px 0 0; background:#1c3448; color:#c6d7e5; }
-  nav button[aria-selected=true] { background:var(--zemin); color:var(--yazi); }
-  main { padding:22px 18px 60px; }
-  section { display:none; }
-  section.acik { display:block; }
-  h2 { font-size:23px; margin:8px 0 4px; }
-  h3 { font-size:18px; margin:30px 0 10px; display:flex; align-items:center; gap:10px; }
-  h3 .etiket { font-size:12px; font-weight:700; padding:3px 10px; border-radius:20px; letter-spacing:.4px; text-transform:uppercase; }
-  .bir { background:var(--turuncu-acik); color:var(--turuncu); }
-  .her { background:var(--yesil-acik); color:var(--yesil); }
-  .giris { color:var(--soluk); margin:0 0 6px; }
-  .kartlar { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-top:18px; }
-  .kart { background:var(--kagit); border:1px solid var(--cizgi); border-radius:16px; padding:20px; text-align:left; cursor:pointer; font:inherit; color:inherit; }
-  .kart:hover { border-color:var(--mavi); }
-  .kart .simge { font-size:38px; line-height:1; }
-  .kart b { display:block; font-size:19px; margin:10px 0 4px; }
-  .kart span { color:var(--soluk); font-size:15px; }
-  ol.adim { list-style:none; counter-reset:a; padding:0; margin:0; }
-  ol.adim > li { counter-increment:a; position:relative; background:var(--kagit); border:1px solid var(--cizgi);
-                 border-radius:14px; padding:14px 16px 14px 62px; margin-bottom:10px; }
-  ol.adim > li::before { content:counter(a); position:absolute; left:14px; top:13px; width:34px; height:34px; border-radius:50%;
-                 background:var(--mavi); color:#fff; font-weight:700; display:flex; align-items:center; justify-content:center; }
-  ol.adim > li b.bas { display:block; }
-  ol.adim > li small, .kucuk { color:var(--soluk); font-size:15px; display:block; margin-top:2px; }
-  code, .kod { font-family:ui-monospace,Consolas,"Courier New",monospace; background:#eaf0f5; border-radius:6px; padding:2px 6px; font-size:.92em; word-break:break-all; }
-  pre { background:var(--lacivert); color:#e3eef7; border-radius:12px; padding:14px; overflow-x:auto; font-size:14px; line-height:1.5; margin:8px 0 0; }
-  .kutu { border-radius:14px; padding:14px 16px; margin:14px 0; border:1px solid; }
-  .bilgi { background:var(--mavi-acik); border-color:#bcd9f2; }
-  .uyari { background:var(--turuncu-acik); border-color:#f1d6a4; }
-  .tamam { background:var(--yesil-acik); border-color:#b7e2cb; }
-  .kutu b:first-child { display:block; margin-bottom:2px; }
-  details { background:var(--kagit); border:1px solid var(--cizgi); border-radius:14px; padding:0 16px; margin-bottom:10px; }
-  summary { cursor:pointer; font-weight:600; padding:14px 0; list-style-position:outside; }
-  details[open] summary { border-bottom:1px solid var(--cizgi); margin-bottom:10px; }
-  details p, details ul { margin:0 0 12px; }
-  table { width:100%; border-collapse:collapse; background:var(--kagit); border:1px solid var(--cizgi); border-radius:14px; overflow:hidden; }
-  th, td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--cizgi); vertical-align:top; }
-  th { background:#edf2f6; font-size:14px; color:var(--soluk); }
-  tr:last-child td { border-bottom:0; }
+  html { scroll-behavior:smooth; scroll-padding-top:70px; }
+  body { margin:0; font:19px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif; color:var(--yazi); background:var(--acik); }
   a { color:var(--mavi); }
-  .dugme { display:inline-block; background:var(--mavi); color:#fff; text-decoration:none; font-weight:600; padding:10px 16px; border-radius:10px; margin-top:8px; }
-  footer { text-align:center; color:var(--soluk); font-size:14px; padding:0 18px 40px; }
-  @media print { header nav, .kartlar, footer { display:none; } section { display:block !important; page-break-after:always; } body { background:#fff; } }
+  header { background:var(--lacivert); color:#fff; position:sticky; top:0; z-index:5; }
+  header .ic { display:flex; align-items:center; gap:14px; padding:10px 18px; max-width:900px; margin:0 auto; flex-wrap:wrap; }
+  header a.marka { color:#fff; font-weight:800; font-size:20px; text-decoration:none; margin-right:auto; }
+  header nav { display:flex; flex-wrap:wrap; gap:4px 14px; }
+  header nav a { color:#cfe0ee; text-decoration:none; font-size:16px; white-space:nowrap; }
+  @media (max-width:560px) { header a.marka { width:100%; } }
+  main { max-width:900px; margin:0 auto; padding:22px 18px 80px; }
+  h1 { font-size:clamp(27px,5vw,36px); margin:8px 0 6px; line-height:1.2; }
+  .giris { color:var(--soluk); margin:0 0 22px; }
+  .kimsiniz { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:10px; }
+  @media (max-width:700px) { .kimsiniz { grid-template-columns:1fr; } }
+  .kimsiniz a { display:block; background:#fff; border:2px solid var(--cizgi); border-radius:14px; padding:18px; text-decoration:none; color:var(--yazi); }
+  .kimsiniz a b { display:block; font-size:21px; } .kimsiniz a span { color:var(--soluk); font-size:16px; } .kimsiniz a i { font-style:normal; font-size:32px; }
+  h2 { font-size:28px; margin:46px 0 4px; padding-top:10px; border-top:3px solid var(--lacivert); }
+  h2 + p { color:var(--soluk); margin-top:0; }
+  .kart { background:#fff; border:1px solid var(--cizgi); border-radius:14px; padding:18px 20px; margin:14px 0; }
+  .kart h3 { margin:0 0 8px; font-size:21px; }
+  .etiket { display:inline-block; background:var(--lacivert); color:#fff; font-size:14px; font-weight:700; border-radius:20px; padding:2px 12px; margin-bottom:8px; letter-spacing:.3px; }
+  ol, ul { margin:6px 0; padding-left:1.4em; } li { margin:6px 0; }
+  ol.buyuk { counter-reset:a; list-style:none; padding:0; }
+  ol.buyuk > li { counter-increment:a; position:relative; padding:4px 0 4px 50px; margin:10px 0; min-height:40px; }
+  ol.buyuk > li::before { content:counter(a); position:absolute; left:0; top:2px; width:36px; height:36px; border-radius:50%; background:var(--mavi); color:#fff; font-weight:800; display:flex; align-items:center; justify-content:center; }
+  small, .kucuk { color:var(--soluk); font-size:16px; display:block; }
+  .uyari { background:var(--sari); border:1px solid var(--sariCizgi); border-radius:12px; padding:12px 16px; margin:14px 0; }
+  .uyari b:first-child { display:block; }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--cizgi); border-radius:12px; overflow:hidden; margin:12px 0; }
+  th, td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--cizgi); vertical-align:top; } th { background:#eaf1f6; font-size:16px; } td:first-child { font-weight:600; width:36%; }
+  @media (max-width:640px) { td, td:first-child { display:block; width:auto; } td:first-child { border-bottom:0; padding-bottom:0; } th { display:none; } }
+  kbd, code { background:#eaf1f6; border:1px solid var(--cizgi); border-radius:6px; padding:1px 7px; font-family:ui-monospace,Consolas,monospace; font-size:.9em; }
+  details { background:#fff; border:1px solid var(--cizgi); border-radius:12px; padding:12px 16px; margin:10px 0; } summary { font-weight:700; cursor:pointer; } details > *:not(summary) { margin-top:8px; }
+  .kontrol { list-style:none; padding:0; } .kontrol li { padding-left:34px; position:relative; } .kontrol li::before { content:"✅"; position:absolute; left:0; }
+  footer { text-align:center; color:var(--soluk); font-size:15px; padding:20px; }
+  @media print { header, .kimsiniz { display:none; } body { background:#fff; font-size:13pt; } .kart, details { break-inside:avoid; } details > * { display:block !important; } }
 </style>
 </head>
 <body>
-
-<header>
-  <div class="ic">
-    <h1>ACB Tahta</h1>
-    <p>Akıllı tahtalar için karekodlu kilit ve uzaktan yönetim — kurulum ve kullanım kılavuzu</p>
-    <nav role="tablist">
-      <button data-s="giris">Başlangıç</button>
-      <button data-s="ogretmen">Öğretmen</button>
-      <button data-s="yonetici">Yönetici</button>
-      <button data-s="tahta">Tahtaya kurulum</button>
-      <button data-s="sorun">Sorun çözme</button>
-    </nav>
-  </div>
-</header>
-
-<main><div class="ic">
-
-<!-- ================= BAŞLANGIÇ ================= -->
-<section id="giris">
-  <h2>Siz kimsiniz?</h2>
-  <p class="giris">Size uyan kutuya dokunun; yalnızca sizi ilgilendiren adımları görürsünüz.</p>
-  <div class="kartlar">
-    <button class="kart" data-s="ogretmen"><div class="simge">👩‍🏫</div><b>Öğretmenim</b><span>Derste tahtayı telefonumla açmak istiyorum. 2 dakika sürer.</span></button>
-    <button class="kart" data-s="yonetici"><div class="simge">🛠️</div><b>Yöneticiyim</b><span>Sistemi kuracağım ve tahtaları telefondan ya da bilgisayardan yöneteceğim.</span></button>
-    <button class="kart" data-s="tahta"><div class="simge">🖥️</div><b>Tahtaya kuracağım</b><span>Elimde USB var, programı bir akıllı tahtaya yükleyeceğim.</span></button>
-  </div>
-
-  <h3>ACB Tahta ne yapar?</h3>
-  <table>
-    <tr><td>🔒</td><td><b>Tahta kilitli açılır.</b> Ekranda bir karekod durur; öğrenciler tahtayı kullanamaz.</td></tr>
-    <tr><td>📱</td><td><b>Öğretmen karekodu okutur, tahta açılır.</b> Uygulama gerekmez, telefonun kamerası yeter.</td></tr>
-    <tr><td>🔔</td><td><b>Ders bitince tahta kendiliğinden kilitlenir.</b></td></tr>
-    <tr><td>🎛️</td><td><b>Yönetici bütün tahtaları tek ekrandan yönetir:</b> kilitler, açar, kapatır, görsel ve dosya gönderir, video izletir.</td></tr>
-  </table>
-</section>
+<header><div class="ic"><a class="marka" href="index.html">ACB Tahta</a><nav><a href="#ogretmen">Öğretmen</a><a href="#yonetici">Yönetici</a><a href="#kurulum">Tahtaya kurulum</a><a href="#sorun">Sorun çözme</a><a href="panel.html">Panel</a></nav></div></header>
+<main>
+<h1>Kurulum ve Kullanım Kılavuzu</h1>
+<p class="giris">Size uyan kutuya dokunun; yalnızca sizi ilgilendiren bölümü okumanız yeter.</p>
+<div class="kimsiniz">
+  <a href="#ogretmen"><i>👩‍🏫</i><b>Öğretmenim</b><span>Derste tahtayı telefonumla açacağım. 2 dakikada öğrenilir.</span></a>
+  <a href="#yonetici"><i>🎛️</i><b>Yöneticiyim</b><span>Tahtaları telefondan ya da bilgisayardan yöneteceğim.</span></a>
+  <a href="#kurulum"><i>🖥️</i><b>Tahtaya kuracağım</b><span>Elimde USB var, programı tahtaya yükleyeceğim.</span></a>
+</div>
 
 <!-- ================= ÖĞRETMEN ================= -->
-<section id="ogretmen">
-  <h2>Öğretmenler için</h2>
-  <p class="giris">Telefonunuza hiçbir şey kurmuyorsunuz. Bir kez tanımlama yapın, sonra her derste yalnızca karekodu okutun.</p>
+<h2 id="ogretmen">Öğretmenler için</h2>
+<p>Telefonunuza hiçbir şey kurmuyorsunuz. Bir kez tanımlanırsınız, sonra her derste yalnızca karekodu okutursunuz.</p>
 
-  <h3><span class="etiket bir">Bir kez</span> Telefonunuzu tanımlayın</h3>
-  <ol class="adim">
-    <li><b class="bas">Okul yöneticisi ekranda bir karekod gösterir.</b><small>Genellikle öğretmenler odasında, toplantıda.</small></li>
-    <li><b class="bas">Telefonunuzun kamerasını açıp o karekoda tutun.</b></li>
-    <li><b class="bas">Ekranda çıkan yazıya dokunun. “Hazır” yazısını görünce işlem tamamdır.</b><small>Sayfayı kapatabilirsiniz. Bir daha yapmanız gerekmez.</small></li>
-  </ol>
-  <details><summary>Karekod yerine size bağlantı gönderildiyse</summary>
-    <p>Bağlantı telefonun kendi tarayıcısında açılmalıdır: Chrome ya da Safari. WhatsApp içinde açıldıysa sağ üstteki <b>⋮</b> (iPhone'da <b>⋯</b> ya da pusula simgesi) düğmesine dokunup <b>Tarayıcıda aç</b>'ı seçin. “Hazır” yazısını görünce tamamdır.</p></details>
+<div class="kart"><span class="etiket">BİR KEZ</span><h3>Telefonunuzu tanımlayın</h3>
+<ol class="buyuk">
+  <li>Okul yöneticisi ekranda büyük bir karekod gösterir.<small>Genellikle öğretmenler odasında ya da toplantıda.</small></li>
+  <li>Telefonunuzun <b>kamerasını</b> açın, karekoda tutun ve ekranda çıkan yazıya dokunun.</li>
+  <li><b>Adınızı ve soyadınızı</b> yazıp <b>Tamam</b>'a basın. “Hazır” yazısını görünce işlem bitmiştir.</li>
+</ol>
+<details><summary>Karekod yerine size bağlantı gönderildiyse</summary><p>Bağlantı yalnızca sizin içindir ve bir kez kullanılır. Telefonun kendi tarayıcısında (Chrome ya da Safari) açılmalıdır. WhatsApp içinde açıldıysa sağ üstteki <b>⋮</b> (iPhone'da <b>⋯</b> ya da pusula simgesi) düğmesine dokunup <b>Tarayıcıda aç</b>'ı seçin.</p></details>
+</div>
 
-  <h3><span class="etiket her">Her derste</span> Tahtayı açın</h3>
-  <ol class="adim">
-    <li><b class="bas">Telefonunuzun kamerasını açın ve tahtadaki karekoda tutun.</b></li>
-    <li><b class="bas">Ekranda beliren bağlantıya dokunun.</b></li>
-    <li><b class="bas">Tahta 1–2 saniye içinde açılır.</b><small>Telefonda “Tahta açıldı” yazısını görürsünüz.</small></li>
-  </ol>
+<div class="kart"><span class="etiket">HER DERSTE</span><h3>Tahtayı açın</h3>
+<ol class="buyuk">
+  <li>Telefonunuzun kamerasını tahtadaki karekoda tutun.</li>
+  <li>Ekranda beliren yazıya dokunun.</li>
+  <li>Tahta bir iki saniyede açılır; telefonda <b>Tahta açıldı</b> yazar.</li>
+</ol>
+<p class="kucuk">Telefondaki bu sayfayı kapatmayın: fotoğraf göndermek, geri sayım başlatmak ve tahtayı kilitlemek için aynı sayfayı kullanacaksınız.</p>
+</div>
 
-  <div class="kutu tamam"><b>Sınıftan çıkarken</b>Telefonda açık kalan aynı sayfadaki <b>Tahtayı kilitle</b> düğmesine dokunabilirsiniz. Dokunmasanız da ders bitiminde tahta kendiliğinden kilitlenir.</div>
+<div class="kart"><h3>Telefondan tahtaya gönderme</h3>
+<p>Tahtayı açtıktan sonra telefondaki sayfada <b>Tahtaya gönder</b> bölümü belirir.</p>
+<table>
+  <tr><th>Düğme</th><th>Ne yapar</th></tr>
+  <tr><td>📷 Fotoğraf çek</td><td>Kitap sayfasını, öğrencinin defterini ya da deney düzeneğini çekin; birkaç saniyede tahtada tam ekran açılır. Yeni fotoğraf çektikçe tahtadaki görüntü değişir.</td></tr>
+  <tr><td>🖼 Dosya seç</td><td>Telefonunuzdaki bir fotoğrafı, PDF'i, sunumu ya da videoyu gönderir. Dosya tahtada açılır ve masaüstündeki <b>ACB Gelenler</b> klasörüne kaydedilir.</td></tr>
+  <tr><td>🔗 Bağlantı gönder</td><td>Telefonda bulduğunuz bir internet adresini (örneğin bir YouTube videosu) yapıştırın; tahtanın tarayıcısında açılır.</td></tr>
+</table>
+<p class="kucuk">Tahtadaki görseli kapatmak için sağ üstteki <b>✕ Kapat</b> düğmesine dokunun. Yalnızca o an sizin açtığınız tahtaya gönderebilirsiniz.</p>
+</div>
 
-  <h3>Tahta açılmadıysa</h3>
-  <ol class="adim">
-    <li><b class="bas">Telefondaki sayfada 6 haneli bir kod çıkar.</b></li>
-    <li><b class="bas">Tahtada <span class="kod">İnternet yoksa: kodla aç</span> düğmesine dokunun, kodu tuşlayın.</b><small>Bu yol, tahtanın interneti kesikken de çalışır.</small></li>
-  </ol>
+<div class="kart"><h3>Geri sayım sayacı</h3>
+<ol class="buyuk">
+  <li>Telefondaki sayfada <b>Geri sayım</b> bölümünden süreyi seçin (1–40 dakika) ya da <b>Başka süre</b> kutusuna dakikayı yazın.</li>
+  <li><b>Tam ekran</b> ya da <b>Köşede</b>'yi seçin.<small>Köşede: sayaç sağ üstte küçük durur, ders içeriği açık kalır.</small></li>
+  <li><b>Başlat</b>'a basın. Süre bitince tahta sesli uyarı verir.</li>
+</ol>
+<p class="kucuk">Sayaç çalışırken <b>+1 dakika</b> ve <b>Durdur</b> düğmeleri çıkar.</p>
+</div>
 
-  <h3>Sık karşılaşılanlar</h3>
-  <details><summary>“Bu telefon henüz tanımlı değil” yazıyor</summary>
-    <p>Tanımlamayı bir tarayıcıda yapmış, karekodu başka bir tarayıcı açmış olabilir. Yöneticinin gönderdiği bağlantıyı, karekodun açıldığı tarayıcıda bir kez daha açın; sonra karekodu yeniden okutun.</p></details>
-  <details><summary>Kamera karekodu okumuyor</summary>
-    <p>Bazı eski Android telefonlarda kamera karekod okumaz. <b>Google Lens</b> uygulamasını ya da Chrome'da adres çubuğundaki kamera simgesini kullanın.</p></details>
-  <details><summary>Telefonumu değiştirdim</summary>
-    <p>Yeni telefonda “Bir kez” başlığındaki üç adımı yeniden yapın.</p></details>
-  <details><summary>Telefonumda internet yok</summary>
-    <p>Karekod sayfasının açılması için telefonda mobil veri gerekir. Okulda kablosuz ağ olmadığı için mobil verinin açık olması yeterlidir; harcadığı veri çok azdır.</p></details>
-  <div class="kutu uyari"><b>Lütfen dikkat</b>Size gönderilen bağlantıyı öğrencilerle paylaşmayın. Bağlantıyı bilen herkes tahtaları karekodla açabilir.</div>
-</section>
+<div class="kart"><h3>Sınıftan çıkarken</h3>
+<p>Telefondaki sayfada <b>Dersim bitti, tahtayı kilitle</b> düğmesine dokunun. Dokunmasanız da okulunuz ders saatlerini girdiyse tahta ders bitiminde kendiliğinden kilitlenir.</p>
+</div>
+
+<div class="kart"><h3>Tahta açılmadıysa</h3>
+<ol class="buyuk">
+  <li>Telefondaki sayfada 6 haneli bir kod çıkar.</li>
+  <li>Tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunun ve kodu tuşlayın.</li>
+</ol>
+<p class="kucuk">Bu yol tahtanın interneti kesikken de çalışır. Telefonunuzda da internet yoksa okul yöneticisine haber verin; yöneticide bir acil durum kodu bulunur.</p>
+</div>
+
+<details><summary>“Bu telefon henüz tanımlı değil” yazıyor</summary><p>Tanımlamayı bir tarayıcıda yapıp karekodu başka bir tarayıcıyla açmış olabilirsiniz ya da telefonunuzun tarayıcı verileri silinmiştir. Yöneticiden sizi yeniden tanımlamasını isteyin (bir dakika sürer).</p></details>
+<details><summary>Kamera karekodu okumuyor</summary><p>Bazı eski Android telefonlarda kamera karekod okumaz. <b>Google Lens</b> uygulamasını ya da Chrome'da adres çubuğundaki kamera simgesini kullanın.</p></details>
+<details><summary>Telefonumu değiştirdim</summary><p>Yeni telefonda “Telefonunuzu tanımlayın” adımlarını yeniden yapın; yöneticiden karekodu göstermesini isteyin.</p></details>
+<details><summary>“Bu tahtayı siz açmadınız” yazıyor</summary><p>Göndermek ya da sayaç başlatmak için önce tahtadaki karekodu kendi telefonunuzla okutmuş olmalısınız. Tahta kilitlendiyse karekodu yeniden okutun.</p></details>
 
 <!-- ================= YÖNETİCİ ================= -->
-<section id="yonetici">
-  <h2>Yönetici için</h2>
-  <p class="giris">Kurulum bir kez yapılır ve tamamı tarayıcıdan yürür; bilgisayara program kurulmaz. Evden de yapılabilir.</p>
+<h2 id="yonetici">Yöneticiler için</h2>
+<p>Her şey internet tarayıcısından yapılır; bilgisayara ya da telefona program kurulmaz.</p>
 
-  <h3><span class="etiket bir">Bir kez · 1</span> Ücretsiz veritabanını açın</h3>
-  <ol class="adim">
-    <li><b class="bas"><a href="https://console.firebase.google.com" target="_blank" rel="noopener">console.firebase.google.com</a> adresine Google hesabınızla girin.</b></li>
-    <li><b class="bas">Proje oluştur → ad: <span class="kod">acb-tahta</span> → Google Analytics'i kapatın → Oluştur.</b></li>
-    <li><b class="bas">Sol menü: Build → Realtime Database → Veritabanı oluştur.</b><small>Konum: Belgium (europe-west1). “Kilitli modda başlat”ı seçin.</small></li>
-    <li><b class="bas">Kurallar (Rules) sekmesindeki yazıyı silin, aşağıdakini yapıştırın, Yayınla'ya basın.</b>
-<pre>{
-  "rules": {
-    "okul": {
-      "$okul": { ".read": true, ".write": true }
-    }
-  }
-}</pre></li>
-    <li><b class="bas">Veri (Data) sekmesinin üstündeki adresi kopyalayın.</b><small>Şuna benzer: <span class="kod">https://acb-tahta-default-rtdb.europe-west1.firebasedatabase.app</span> — sonundaki <span class="kod">/:null</span> adrese dahil değildir.</small></li>
-  </ol>
+<div class="kart"><span class="etiket">BAŞLARKEN</span><h3>Panele giriş</h3>
+<ol class="buyuk">
+  <li><a href="panel.html">acbtahta.com/panel.html</a> adresini açın.<small>Telefonunuzda ana ekrana kısayol olarak ekleyebilirsiniz.</small></li>
+  <li>Size verilen <b>e-posta adresi</b> ve <b>şifreyle</b> giriş yapın.</li>
+  <li>İlk girişte <b>Diğer işlemler → Hesap</b> bölümünden şifrenizi değiştirin.</li>
+</ol>
+<p class="kucuk">Aynı hesapla birden fazla cihazdan (müdür telefonda, müdür yardımcısı bilgisayarda) aynı anda girilebilir. Şifrenizi unutursanız <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p>
+</div>
 
-  <h3><span class="etiket bir">Bir kez · 2</span> Paneli internete koyun</h3>
-  <ol class="adim">
-    <li><b class="bas"><a href="https://github.com/signup" target="_blank" rel="noopener">github.com/signup</a> adresinden ücretsiz hesap açın.</b></li>
-    <li><b class="bas">Sağ üstte + → New repository → ad: <span class="kod">acb-tahta</span> → Public → Create repository.</b></li>
-    <li><b class="bas">Mavi kutudaki “uploading an existing file” yazısına tıklayın.</b><small>Paketteki <span class="kod">siteye-yuklenecekler</span> klasörünün içindekileri sürükleyin, Commit changes'e basın.</small></li>
-    <li><b class="bas">Settings → Pages → Branch: <span class="kod">main</span>, klasör: <span class="kod">/ (root)</span> → Save.</b><small>1–2 dakika sonra panel adresiniz hazırdır: <span class="kod">https://KULLANICIADINIZ.github.io/acb-tahta/</span></small></li>
-  </ol>
+<div class="kart"><span class="etiket">BİR KEZ</span><h3>Öğretmenleri ekleyin</h3>
+<ol class="buyuk">
+  <li>Panelde <b>＋ Öğretmen ekle</b>'ye basın. Ekranı kaplayan bir karekod çıkar.</li>
+  <li>Öğretmenler telefon kameralarıyla karekodu okutup adlarını yazar. Eklenenlerin adı ekranda belirir.</li>
+  <li>Herkes bitince <b>Kapat</b>'a basın. Karekod 10 dakika geçerlidir; süre dolarsa <b>Yeniden göster</b>'e basın.</li>
+</ol>
+<p class="kucuk">Yanınızda olmayan öğretmen için <b>Bağlantıyla ekle</b>'ye basın, adını yazın ve çıkan bağlantıyı kendisine gönderin (yalnızca o kişi için, bir kez, 24 saat geçerli). Okuldan ayrılan öğretmeni listeden <b>Sil</b> ile çıkarın; telefonu artık tahtaları açamaz.</p>
+<div class="uyari"><b>Karekodu duvara asmayın.</b> Öğretmen ekleme karekodunu okutan herkes tahtaları açabilir; yalnızca öğretmenlerin olduğu ortamda gösterin.</div>
+</div>
 
-  <h3><span class="etiket bir">Bir kez · 3</span> Okulu oluşturun</h3>
-  <ol class="adim">
-    <li><b class="bas">Panel adresini açın, Firebase adresini yapıştırın, “Okulu oluştur”a basın.</b></li>
-    <li><b class="bas">“Lisans gerekli” ekranındaki okul kodunu kopyalayıp <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine gönderin.</b><small>Size gönderilen lisans kodunu aynı ekrandaki kutuya yapıştırın, “Lisansı kaydet”e basın. Panel açılır.</small></li>
-    <li><b class="bas">“Yönetici bağlantısını kopyala”ya basın ve bağlantıyı güvenli bir yere kaydedin.</b><small>Bu bağlantı bütün tahtaların anahtarıdır. Kimseyle paylaşmayın.</small></li>
-    <li><b class="bas">Aynı bağlantıyı telefonunuzda Chrome ya da Safari ile açın.</b><small>Telefonunuz da yönetici olur. Okuldaki bilgisayarda da aynısını yapın.</small></li>
-    <li><b class="bas">“Diğer işlemler” → “Tahta kurulum paketini indir”e basın.</b><small>İnen ZIP dosyasını açın, içindeki <span class="kod">tahta</span> klasörünü USB belleğe kopyalayın. Başka bir şey eklemeniz gerekmez. Ardından <a href="#tahta">Tahtaya kurulum</a> bölümüne geçin.</small></li>
-    <li><b class="bas">“Diğer işlemler” → “Öğretmen karekodunu göster”e basın; öğretmenler telefonlarıyla bir kez okutsun.</b><small>Karekod tahtaları açma yetkisi verir: duvara asmayın, toplantıdan sonra kapatın. Yanınızda olmayan öğretmene “Öğretmen bağlantısını kopyala” ile bağlantı gönderebilirsiniz.</small></li>
-  </ol>
+<div class="kart"><span class="etiket">HER GÜN</span><h3>Tahtaları yönetme</h3>
+<table>
+  <tr><th>Yapmak istediğiniz</th><th>Nasıl</th></tr>
+  <tr><td>Bütün tahtaları kilitlemek, açmak, kapatmak</td><td>Üç büyük düğme: <b>Hepsini kilitle</b>, <b>Hepsini aç</b>, <b>Hepsini kapat</b>. Kapat iki kez dokunmanızı ister.</td></tr>
+  <tr><td>Tek bir sınıf</td><td>Önce o tahtanın kutusuna dokunun (mavi çerçeve seçili demektir), sonra düğmeye basın. Düğmeler “Seçilileri …” olur.</td></tr>
+  <tr><td>Bir tahtayı kimin açtığını görmek</td><td>Açık tahtanın kutusunda öğretmenin adı ve açtığı saat yazar.</td></tr>
+  <tr><td>Geçmiş kayıtlar</td><td><b>Diğer işlemler → Son 7 günün kayıtları → Kayıtları göster</b>.</td></tr>
+</table>
+<p class="kucuk">Aşağıdaki her şey ana ekrandaki <b>Diğer işlemler</b> düğmesinin altındadır. İşlemler, tahta seçtiyseniz seçili tahtalara, seçmediyseniz hepsine uygulanır.</p>
+</div>
 
-  <div class="kutu uyari"><b>Yönetici bağlantısını yedekleyin</b>Yönetici yetkisi tarayıcıda saklanır. Tarayıcı verilerini silerseniz ve bağlantı elinizde yoksa paneli kaybedersiniz.</div>
+<div class="kart"><h3>Ders saatleri</h3>
+<p>Her satıra bir ders yazın: <code>08:30-09:10</code>. Günleri işaretleyin, <b>Her ders bitiminde tahtaları kilitle</b>'yi seçin ve <b>Programı kaydet</b>'e basın. İsterseniz tahtaların akşam kapanacağı saati de yazın.</p>
+<p class="kucuk">Ders saatleri girildiğinde kilit ekranında “Dersin başlamasına 4 dk” gibi bir sayaç da görünür.</p>
+</div>
 
-  <h3><span class="etiket her">Her gün</span> Paneli kullanma</h3>
-  <table>
-    <tr><th>Yapmak istediğiniz</th><th>Nasıl</th></tr>
-    <tr><td><b>Bütün tahtaları kilitlemek, açmak, kapatmak</b></td><td>Ana ekrandaki üç büyük düğme: <span class="kod">Hepsini kilitle</span>, <span class="kod">Hepsini aç</span>, <span class="kod">Hepsini kapat</span>. Kapat, iki kez dokunmanızı ister.</td></tr>
-    <tr><td><b>Tek bir sınıf</b></td><td>Önce o tahtanın kutusuna dokunun (mavi çerçeve seçili demektir), sonra düğmeye basın. Düğmeler “Seçilileri …” olur.</td></tr>
-    <tr><td><b>Diğer işlemler</b></td><td>Aşağıdaki her şey ana ekrandaki <span class="kod">Diğer işlemler</span> düğmesinin altındadır.</td></tr>
-    <tr><td><b>Ders saatleri</b></td><td>Her satıra bir ders yazın: <span class="kod">08:30-09:10</span>. “Her ders bitiminde kilitle”yi işaretleyin, kaydedin.</td></tr>
-    <tr><td><b>Görsel göstermek</b></td><td>Görseli seçin; <span class="kod">Kilit ekranı</span>, <span class="kod">Duvar kâğıdı</span> ya da <span class="kod">İkisi de</span>'yi işaretleyin, gönderin. İkisine ayrı görsel için iki kez gönderin.</td></tr>
-    <tr><td><b>Dosya göndermek</b></td><td>Dosyayı seçin, gönderin. Tahtanın masaüstündeki <span class="kod">ACB Gelenler</span> klasörüne iner; dersi kesmez.</td></tr>
-    <tr><td><b>Video izletmek</b></td><td>YouTube adresini yapıştırıp <span class="kod">Oynat</span>'a basın ya da kendi dosyanızı seçip <span class="kod">Gönder ve oynat</span>'a basın. Video her şeyin üstünde tam ekran oynar.</td></tr>
-    <tr><td><b>Tahtaları güncellemek</b></td><td>Yeni sürüm çıktığında ana ekranda sarı çerçeveli <span class="kod">Yeni sürüm hazır</span> kutusu belirir. <span class="kod">Tahtaları güncelle</span>'ye basın. Kapalı tahtalar açılınca kutu yeniden çıkar.</td></tr>
-    <tr><td><b>Videoyu bitirmek</b></td><td><span class="kod">Yayını durdur</span>. Tahta önceki durumuna döner.</td></tr>
-  </table>
+<div class="kart"><h3>Görsel ve teneffüs panosu</h3>
+<table>
+  <tr><th>İş</th><th>Nasıl</th></tr>
+  <tr><td>Kilit ekranına ya da duvar kâğıdına tek görsel</td><td><b>Görsel</b> bölümünde görseli seçin; <b>Kilit ekranı</b>, <b>Duvar kâğıdı</b> ya da <b>İkisi de</b>'yi işaretleyip gönderin.</td></tr>
+  <tr><td>Teneffüs panosu (dönen görseller)</td><td><b>Teneffüs panosu</b> bölümünde bir ya da birkaç görsel seçip <b>Panoya ekle</b>'ye basın. Görseller kilit ekranında sırayla döner; süreyi yanındaki kutudan seçin. <b>↑</b> ile sırayı değiştirir, <b>Sil</b> ile çıkarırsınız. En çok 12 görsel.</td></tr>
+</table>
+<p class="kucuk">Kilit ekranının üstündeki şerit (okul adı, saat) görselin en üst kısmını örter; afiş hazırlarken üstte biraz boşluk bırakın. Karekod sağ alt köşede durur.</p>
+</div>
 
-  <h3>Büyük dosya ve video: okul ağı kipi</h3>
-  <p class="giris">İnternet üzerinden en fazla 10 MB gönderilir. Daha büyüğü için okuldaki bilgisayardan şu yolu kullanın; boyut sınırı yoktur.</p>
-  <ol class="adim">
-    <li><b class="bas">Paketteki <span class="kod">panel/index.html</span> dosyasını okul bilgisayarına kopyalayıp çift tıklayın.</b><small>Tarayıcıda açılır; adres <span class="kod">file://</span> ile başlar.</small></li>
-    <li><b class="bas">İlk açılışta yönetici bağlantınızı kutuya yapıştırın, “Bağlantıyı kullan”a basın.</b></li>
-    <li><b class="bas">Üstte “okul ağı kipi” yazısını görünce dosyanızı gönderin.</b><small>Dosya internete çıkmadan doğrudan tahtalara gider.</small></li>
-  </ol>
-</section>
+<div class="kart"><h3>Video, dosya ve geri sayım</h3>
+<table>
+  <tr><th>İş</th><th>Nasıl</th></tr>
+  <tr><td>Video izletmek</td><td>YouTube ya da başka bir internet adresini yapıştırıp <b>Oynat</b>'a basın ya da kendi video dosyanızı seçip <b>Gönder ve oynat</b>'a basın. Video tahtada tam ekran oynar. <b>Yayını durdur</b> ile bitirirsiniz.</td></tr>
+  <tr><td>Dosya göndermek</td><td>Dosyayı seçip <b>Dosyayı gönder</b>'e basın. Tahtanın masaüstündeki <b>ACB Gelenler</b> klasörüne iner. En fazla 100 MB.</td></tr>
+  <tr><td>Geri sayım (ortak sınav)</td><td><b>Geri sayım</b> bölümüne dakikayı yazıp <b>Sayacı başlat</b>'a basın. Kilitli tahtalarda sayaç kilit ekranının üst şeridinde görünür.</td></tr>
+</table>
+</div>
 
-<!-- ================= TAHTA ================= -->
-<section id="tahta">
-  <h2>Tahtaya kurulum</h2>
-  <p class="giris">Pardus ETAP 23 yüklü her tahtada bir kez yapılır; tahta başına yaklaşık 5 dakika sürer. Önce tek tahtada deneyin.</p>
+<div class="kart"><h3>Duyuru ve acil durum</h3>
+<table>
+  <tr><th>İş</th><th>Nasıl</th></tr>
+  <tr><td>Duyuru göndermek</td><td>Duyuruyu yazın, ekranda kalma süresini seçin, <b>Duyuruyu gönder</b>'e basın. Tahtalarda büyük harflerle belirir. Açık tahtada öğretmen “Tamam, gördüm” diyerek kapatabilir.</td></tr>
+  <tr><td>Acil durum yayını</td><td>Kırmızı <b>ACİL DURUM YAYINI BAŞLAT</b> düğmesine <b>iki kez</b> dokunun. Bütün tahtalarda kırmızı ekran ve uyarı sesi başlar. <b>Acil durumu bitir</b>'e basana kadar (en çok 15 dakika) sürer.</td></tr>
+</table>
+<div class="uyari"><b>Acil durum yayını her zaman bütün tahtalara gider.</b> Denemek istiyorsanız tatbikat günü ya da okul çıkışında deneyin.</div>
+</div>
 
-  <div class="kutu bilgi"><b>Hangi hesapla kurulur?</b>Tahtada yönetici ve öğretmen diye iki hesap varsa kurulumu <b>yönetici hesabıyla oturum açıp</b> yapın. Kurulum bittikten sonra tahta öğretmen hesabıyla açılır.</div>
+<div class="kart"><h3>Acil durum kodu</h3>
+<p><b>Diğer işlemler → Acil durum kodu</b> bölümündeki 6 haneli kodu bir kâğıda yazıp idarede saklayın.</p>
+<p>İnternet ya da sunucu kesildiğinde tahtalar karekodla açılamaz. O zaman tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup bu kodu girin.</p>
+<p class="kucuk">Kod yalnızca tahta sunucuya ulaşamıyorken çalışır; internet varken işe yaramaz. Kodun öğrenildiğini düşünüyorsanız <b>Kodu değiştir</b>'e basın.</p>
+</div>
 
-  <div class="kutu bilgi"><b>Yanınızda olması gerekenler</b>Panelden indirdiğiniz kurulum paketindeki <span class="kod">tahta</span> klasörünü taşıyan USB bellek · tahtanın yönetici parolası · tahtada internet. USB klavye işinizi kolaylaştırır.</div>
+<div class="kart"><h3>Güncelleme</h3>
+<p>Yeni sürüm çıktığında panelde sarı çerçeveli <b>Yeni sürüm hazır</b> kutusu belirir. Düğmeye basın; açık tahtalar 1–2 dakikada kendini günceller, ders bölünmez. Kapalı tahtalar açıldıklarında kutu yeniden çıkar.</p>
+<p class="kucuk">Önce tek tahtada denemek isterseniz o tahtaya dokunup seçin; düğme “Seçili 1 tahtayı güncelle” olur.</p>
+</div>
 
-  <h3>Kurulum</h3>
-  <ol class="adim">
-    <li><b class="bas">USB'yi takın, <span class="kod">tahta</span> klasörünü tahtanın masaüstüne kopyalayın.</b></li>
-    <li><b class="bas">Klasörü açın, <span class="kod">ACB Tahta Kur</span> simgesine çift tıklayın.</b><small>“Güvenilmeyen uygulama” diye sorarsa <b>Güven ve başlat</b>'ı seçin.</small></li>
-    <li><b class="bas">Açılan pencerede yönetici parolasını yazıp Enter'a basın.</b><small>Yazarken ekranda hiçbir şey görünmez; bu olağandır.</small></li>
-    <li><b class="bas">Tahtanın adını yazın: örneğin <span class="kod">5-A</span>.</b><small>Bu ad panelde görünür.</small></li>
-    <li><b class="bas">“Kilit ekranı hangi hesapta çalışsın?” sorusunda öğretmen hesabını seçin.</b><small>Hesaplar numaralı listelenir. Öğretmen hesabı çoğu zaman hazır seçili gelir; Enter'a basmak yeter. Yönetici hesabında kilit ekranı çıkmaz.</small></li>
-    <li><b class="bas">“… hesabı açılışta şifre sormadan açılsın mı?” sorusuna <span class="kod">E</span> yazın.</b><small>Tahta artık şifre sormadan öğretmen hesabıyla açılır; doğrudan karekodlu kilit ekranı gelir.</small></li>
-    <li><b class="bas">“ACB Tahta kuruldu” yazısını görünce tahtayı yeniden başlatın.</b></li>
-    <li><b class="bas">Masaüstündeki <span class="kod">tahta</span> klasörünü silin.</b><small>İçinde gizli anahtar vardır; tahtada kalmamalı.</small></li>
-  </ol>
+<div class="kart"><h3>Lisans</h3>
+<p>Lisansın bitmesine 30 gün kala panel uyarır. Süre dolduğunda tahtalar kilitlenmeyi bırakır ve her zamanki gibi açılır; lisans yenilenince her şey kaldığı yerden sürer. Yenilemek için <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p>
+</div>
 
-  <details><summary>Simgeye çift tıklayınca bir şey olmuyorsa</summary>
-    <p><b>1. yol:</b> Aynı klasördeki <span class="kod">kur-cift-tikla.sh</span> dosyasına çift tıklayın, <b>Uçbirimde çalıştır</b>'ı seçin.</p>
-    <p><b>2. yol:</b> Klasörde boş bir yere sağ tıklayın → <b>Uçbirimde aç</b> → şunu yazıp Enter'a basın:</p>
-    <pre>sudo bash kur.sh</pre><p></p></details>
+<!-- ================= KURULUM ================= -->
+<h2 id="kurulum">Tahtaya kurulum</h2>
+<p>Pardus ETAP 23 yüklü her tahtada bir kez yapılır; tahta başına yaklaşık 5 dakika sürer. Önce tek tahtada deneyin.</p>
 
-  <h3>Kurulumdan sonra kontrol</h3>
-  <table>
-    <tr><td>✅</td><td>Tahta şifre sormadan açılıyor; tam ekran kilit ve karekod geliyor.</td></tr>
-    <tr><td>✅</td><td>Panelde tahta adı “Kilitli” olarak görünüyor.</td></tr>
-    <tr><td>✅</td><td>Panelden <b>Aç</b>'a basınca tahta 1–2 saniyede açılıyor.</td></tr>
-    <tr><td>✅</td><td>Telefonla karekod okutunca tahta açılıyor.</td></tr>
-  </table>
+<div class="kart"><h3>Yanınızda olması gerekenler</h3>
+<ul>
+  <li>Kurulum paketini taşıyan bir USB bellek (aşağıda anlatılıyor).</li>
+  <li>Tahtanın <b>yönetici parolası</b>.</li>
+  <li>Tahtanın <b>internete bağlı</b> olması (kurulum sırasında tahta kendini sisteme kaydeder).</li>
+  <li>USB klavye işinizi kolaylaştırır.</li>
+</ul>
+</div>
 
-  <div class="kutu uyari"><b>Tahta şifresini değiştirin</b>Şifre artık açılışta sorulmaz ama yönetici işlemleri için geçerlidir. Öğrenciler eski şifreyi biliyorsa yenisini belirleyin ve yalnızca yönetici bilsin. Öğretmenlerin şifreye ihtiyacı kalmaz.</div>
+<div class="kart"><span class="etiket">ÖNCE</span><h3>Kurulum paketini hazırlayın</h3>
+<ol class="buyuk">
+  <li>Bilgisayarda panele girin: <b>Diğer işlemler → Tahtalara kurulum → Tahta kurulum paketini indir</b>.</li>
+  <li>İnen ZIP dosyasını açın, içindeki <b>tahta</b> klasörünü USB belleğe kopyalayın.</li>
+</ol>
+<div class="uyari"><b>Paketi kimseyle paylaşmayın.</b> İçinde okulunuza ait kurulum anahtarı vardır.</div>
+</div>
 
-  <div class="kutu uyari"><b>Bütün tahtalar bitince</b>USB'deki <span class="kod">tahta</span> klasörünü ve bilgisayara inen kurulum paketini silin; içinde okulunuzun gizli anahtarı vardır. Tahtaların BIOS'una parola koyup USB'den açılışı kapatmanız, kilidin atlatılmasını zorlaştırır.</div>
+<div class="kart"><span class="etiket">HER TAHTADA</span><h3>Kurulum</h3>
+<p class="kucuk">Tahtada yönetici ve öğretmen diye iki hesap varsa kurulumu <b>yönetici hesabıyla oturum açıp</b> yapın.</p>
+<ol class="buyuk">
+  <li>USB'yi takın, <b>tahta</b> klasörünü tahtanın masaüstüne kopyalayın.</li>
+  <li>Klasörü açın, <b>ACB Tahta Kur</b> simgesine çift tıklayın.<small>“Güvenilmeyen uygulama” diye sorarsa <b>Güven ve başlat</b>'ı seçin.</small></li>
+  <li>Açılan pencerede yönetici parolasını yazıp Enter'a basın.<small>Yazarken ekranda hiçbir şey görünmez; bu olağandır.</small></li>
+  <li>Tahtanın adını yazın: örneğin <code>5-A</code>.<small>Bu ad panelde ve kilit ekranında görünür. <b>Her tahtaya farklı ad verin.</b></small></li>
+  <li>“Kilit ekranı hangi hesapta çalışsın?” sorusunda <b>öğretmen hesabını</b> seçin.<small>Öğretmen hesabı çoğu zaman hazır seçili gelir; Enter'a basmak yeter.</small></li>
+  <li>“… hesabı açılışta şifre sormadan açılsın mı?” sorusuna <kbd>E</kbd> yazın.<small>Tahta artık şifre sormadan öğretmen hesabıyla açılır; doğrudan karekodlu kilit ekranı gelir.</small></li>
+  <li>“ACB Tahta kuruldu” yazısını görünce tahtayı yeniden başlatın.</li>
+  <li>Masaüstündeki <b>tahta</b> klasörünü silin.</li>
+</ol>
+<details><summary>Simgeye çift tıklayınca bir şey olmuyorsa</summary><p><b>1. yol:</b> Aynı klasördeki <code>kur-cift-tikla.sh</code> dosyasına çift tıklayın, <b>Uçbirimde çalıştır</b>'ı seçin.</p><p><b>2. yol:</b> Klasörde boş bir yere sağ tıklayın → <b>Uçbirimde aç</b> → şunu yazıp Enter'a basın: <code>sudo bash kur.sh</code></p></details>
+<details><summary>“Sunucuya ulaşılamadı” ya da “Tahta sınırı doldu” yazıyorsa</summary><p><b>Sunucuya ulaşılamadı:</b> tahtanın interneti yoktur; ağ kablosunu denetleyin, tahtada bir internet sayfası açmayı deneyin ve kurulumu yeniden çalıştırın. Tahtada hiçbir şey değişmemiştir.</p><p><b>Tahta sınırı doldu:</b> lisansınızdaki tahta sayısına ulaşılmıştır; artırmak için <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p></details>
+</div>
 
-  <h3>Bakım</h3>
-  <table>
-    <tr><th>İş</th><th>Nasıl</th></tr>
-    <tr><td><b>Yeni sürüme güncelleme</b></td><td>Tahtanın başına gitmeniz gerekmez. Panelde sarı çerçeveli <span class="kod">Yeni sürüm hazır</span> kutusu çıkınca <span class="kod">Tahtaları güncelle</span>'ye basın; açık tahtalar 1–2 dakikada kendini günceller.</td></tr>
-    <tr><td><b>Yönetici hesabına geçme</b></td><td>Tahtayı açın (panelden ya da karekodla), öğretmen oturumunu kapatın, giriş ekranında yönetici hesabını seçip şifresini yazın. Yönetici hesabında kilit ekranı çıkmaz.</td></tr>
-    <tr><td><b>Şifreli açılışa dönme</b></td><td>Kurulum simgesini yeniden çalıştırın, şifre sorusuna <span class="kod">H</span> yazın.</td></tr>
-    <tr><td><b>Programı kaldırma</b></td><td>Uçbirimde: <span class="kod">sudo bash /opt/acb-tahta/kaldir.sh</span></td></tr>
-    <tr><td><b>Kilitli kalırsanız</b></td><td>Klavye takın, <span class="kod">Ctrl+Alt+F3</span> ile metin ekranına geçin, yönetici olarak girin ve <span class="kod">sudo systemctl stop acb-tahta</span> ardından <span class="kod">sudo pkill -f acb_tahta</span> yazın.</td></tr>
-  </table>
-</section>
+<div class="kart"><h3>Kurulumdan sonra kontrol</h3>
+<ul class="kontrol">
+  <li>Tahta şifre sormadan açılıyor; tam ekran kilit ve karekod geliyor.</li>
+  <li>Kilit ekranının üstünde okulunuzun adı ve tahtanın adı yazıyor.</li>
+  <li>Panelde tahta “Kilitli” olarak görünüyor.</li>
+  <li>Telefonla karekod okutunca tahta açılıyor.</li>
+</ul>
+</div>
 
-<!-- ================= SORUN ÇÖZME ================= -->
-<section id="sorun">
-  <h2>Sorun çözme</h2>
-  <p class="giris">Sık karşılaşılan durumlar ve çözümleri. Burada bulamadığınız bir sorun için ekran görüntüsüyle birlikte <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p>
+<div class="kart"><h3>Bilmeniz gerekenler</h3>
+<table>
+  <tr><th>Durum</th><th>Ne olur / ne yapılır</th></tr>
+  <tr><td>İki tahtaya aynı ad verildi</td><td>Yalnızca son kurulan çalışır; ilki sistemin dışında kalır ve kilitlenmez. İlk tahtaya başka bir adla yeniden kurun.</td></tr>
+  <tr><td>Tahta panelden silindi</td><td><b>Listeden sil</b> denen tahta yarım dakika içinde kilitlenmeyi bırakır. Yeniden kullanmak için kurulumu bir kez daha çalıştırın.</td></tr>
+  <tr><td>Tahtaya yeniden Pardus kuruldu</td><td>Programı aynı adla yeniden kurun; aynı tahta sayılır.</td></tr>
+  <tr><td>Yönetici hesabına geçmek</td><td>Tahtayı açın, öğretmen oturumunu kapatın, giriş ekranında yönetici hesabını seçin. Yönetici hesabında kilit ekranı çıkmaz.</td></tr>
+  <tr><td>Şifreli açılışa dönmek</td><td>Kurulum simgesini yeniden çalıştırın, şifre sorusuna <kbd>H</kbd> yazın.</td></tr>
+  <tr><td>Programı kaldırmak</td><td>Uçbirimde: <code>sudo bash /opt/acb-tahta/kaldir.sh</code></td></tr>
+  <tr><td>Kilitli kalırsanız</td><td>Klavye takın, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd> ile metin ekranına geçin, yönetici olarak girin ve <code>sudo systemctl stop acb-tahta</code> ardından <code>sudo pkill -f acb_tahta</code> yazın.</td></tr>
+</table>
+<div class="uyari"><b>Tahtanın yönetici parolasını değiştirin.</b> Parola artık açılışta sorulmaz ama yönetici işlemleri için geçerlidir. Öğrenciler eski parolayı biliyorsa yenisini belirleyin. Tahtaların BIOS'una parola koyup USB'den açılışı kapatmanız, kilidin atlatılmasını zorlaştırır.</div>
+</div>
 
-  <h3>Öğretmen</h3>
-  <details><summary>Karekodu okuttum, tahta açılmadı</summary>
-    <p>Telefondaki sayfada çıkan 6 haneli kodu tahtada <b>Kodla aç</b> ile girin. Sık oluyorsa yöneticiye haber verin; tahtanın interneti kesik olabilir.</p></details>
-  <details><summary>“Bu telefon henüz tanımlı değil”</summary>
-    <p>Yöneticinin gönderdiği bağlantıyı telefonun kendi tarayıcısında (Chrome/Safari) yeniden açın, sonra karekodu tekrar okutun.</p></details>
-  <details><summary>Kodu 5 kez yanlış girdim, tahta bekletiyor</summary>
-    <p>Bir dakika bekleyin, karekodu yeniden okutun ve yeni kodu girin. Karekod yenilendiği için eski kod geçmez.</p></details>
+<!-- ================= SORUN ================= -->
+<h2 id="sorun">Sorun çözme</h2>
+<p>Burada bulamadığınız bir sorun için ekran görüntüsüyle birlikte <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p>
 
-  <h3>Yönetici</h3>
-  <details><summary>Tahta panelde görünmüyor ya da “Kapalı” görünüyor</summary>
-    <ul><li>Tahta açık mı ve internete bağlı mı? Tahtada bir internet sayfası açmayı deneyin.</li>
-    <li>Kurulumdan sonra tahta yeniden başlatıldı mı?</li>
-    <li>Hiçbir tahta görünmüyorsa okul ağı veritabanı adresini engelliyor olabilir.</li></ul></details>
-  <details><summary>Panel “Lisans gerekli” ya da “Lisans süresi doldu” diyor</summary>
-    <p>Ekrandaki okul kodunu <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine gönderip yeni lisans kodu isteyin, kutuya yapıştırıp kaydedin. Lisans yokken tahtalar kilitlenmez, normal açılır; yeni lisans girilince her şey kaldığı yerden sürer.</p></details>
-  <details><summary>“Bu lisans kodu geçersiz ya da başka bir okula ait”</summary>
-    <p>Lisans yalnızca verildiği okulun veritabanında geçer. Kodu eksiksiz kopyaladığınızdan ve lisansı alırken doğru okul kodunu ilettiğinizden emin olun.</p></details>
-  <details><summary>Panel “Veritabanına yazılamadı” diyor</summary>
-    <p>Firebase adresini (sonunda <span class="kod">/:null</span> olmadan) ve Kurallar sekmesindeki yazıyı kontrol edin; kuralları yapıştırdıktan sonra Yayınla'ya basılmış olmalı.</p></details>
-  <details><summary>“Bu dosya 10 MB'tan büyük” uyarısı</summary>
-    <p>Okuldaki bilgisayarda paneli dosyadan açıp gönderin: <a href="#yonetici">Yönetici</a> bölümünde “okul ağı kipi”.</p></details>
-  <details><summary>Paneli açtığım tarayıcıda yönetici ekranı gelmiyor</summary>
-    <p>O tarayıcıda yönetici bağlantınızı bir kez açın. Bağlantıyı kaybettiyseniz, yönetici olan başka bir cihazınızdan “Yönetici bağlantısını kopyala” ile yeniden alın.</p></details>
-  <details><summary>Tahtada “Güncelleme: geri alındı” yazıyor</summary>
-    <p>Yeni sürüm o tahtada düzgün açılmadığı için tahta kendiliğinden önceki sürüme dönmüştür ve çalışmaya devam eder. Bir kez daha <b>Tahtaları güncelle</b>'ye basın; yine olursa <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın.</p></details>
-  <details><summary>Öğretmen bağlantısı öğrencilerin eline geçti</summary>
-    <p>Öğrenciler tahtaları karekodla açabilir; uzaktan yönetemez, dosya ya da video gönderemezler. Kalıcı çözüm: panelde yeni okul oluşturmak, yeni <span class="kod">acb-tahta.json</span> ile tahtalara kurulumu yeniden çalıştırmak ve öğretmenlere yeni bağlantıyı göndermek.</p></details>
-  <details><summary>Video başladı ama öğrenciler kapattı</summary>
-    <p>Tahta kilitliyken başlatılan video kapatılırsa tahta yeniden kilitlenir. Tahta açıkken başlatıldıysa açık kalır; videoyu panelden yeniden gönderebilirsiniz.</p></details>
-
-  <h3>Tahta</h3>
-  <details><summary>Tahta hâlâ açılışta şifre soruyor</summary>
-    <p>Kurulumda şifre sorusuna <span class="kod">E</span> denmemiş ya da tahtanın oturum açma ekranı tanınmamış olabilir. Kurulum simgesini yeniden çalıştırıp <span class="kod">E</span> yazın; sonunda “Açılışta şifre sorulmayacak” satırını görmelisiniz.</p></details>
-  <details><summary>Kurulum “acb-tahta.json bulunamadı” diyor</summary>
-    <p>Paneldeki “Tahta kurulum paketini indir” düğmesinden inen ZIP'in içindeki <span class="kod">tahta</span> klasörünü olduğu gibi kullanın; ayar dosyası onun içindedir.</p></details>
-  <details><summary>Kurulum sırasında paketler inmiyor</summary>
-    <p>Tahtanın interneti olmalı. Tarayıcıdan bir sayfa açılabildiğini görüp kurulumu yeniden çalıştırın.</p></details>
-</section>
-
-</div></main>
-
-<footer>ACB Tahta · Lisans ve destek: <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a><br>Bu sayfada gizli bilgi yoktur, herkesle paylaşılabilir.</footer>
-
-<script>
-  var bolumler = ["giris", "ogretmen", "yonetici", "tahta", "sorun"];
-  function goster(ad, kaydir) {
-    if (bolumler.indexOf(ad) < 0) ad = "giris";
-    bolumler.forEach(function (b) { document.getElementById(b).classList.toggle("acik", b === ad); });
-    document.querySelectorAll("nav button").forEach(function (d) { d.setAttribute("aria-selected", d.dataset.s === ad ? "true" : "false"); });
-    if (kaydir) window.scrollTo(0, 0);
-  }
-  document.querySelectorAll("[data-s]").forEach(function (d) {
-    d.addEventListener("click", function () { location.hash = d.dataset.s; });
-  });
-  window.addEventListener("hashchange", function () { goster(location.hash.slice(1), true); });
-  goster(location.hash.slice(1), false);
-</script>
+<details><summary>Karekodu okuttum, tahta açılmadı</summary><p>Telefondaki sayfada çıkan 6 haneli kodu tahtada <b>İnternet yoksa: kodla aç</b> ile girin. Sık oluyorsa tahtanın ağ kablosunu denetleyin.</p></details>
+<details><summary>Kodu 5 kez yanlış girdim, tahta bekletiyor</summary><p>Bir dakika bekleyin, karekodu yeniden okutun ve yeni kodu girin. Karekod yenilendiği için eski kod geçmez.</p></details>
+<details><summary>Tahta panelde “Kapalı” görünüyor ama açık</summary><p>Tahta internete bağlı değildir. Tahtada bir internet sayfası açmayı deneyin, ağ kablosunu denetleyin. Kurulumdan sonra tahta yeniden başlatıldı mı?</p></details>
+<details><summary>İnternet ya da sunucu kesildi, hiçbir tahta açılmıyor</summary><p>Tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup panelden not ettiğiniz <b>acil durum kodunu</b> girin. Ders saatine göre kilitleme internetsiz de çalışmayı sürdürür.</p></details>
+<details><summary>Panel okul bilgisayarında açılmıyor</summary><p>Adresi doğru yazdığınızdan emin olun: <code>acbtahta.com/panel.html</code>. Yine açılmıyorsa telefonunuzun mobil internetiyle deneyin ve bize yazın; okul ağının süzgeci adresi engelliyor olabilir.</p></details>
+<details><summary>Gönderdiğim görsel ya da video tahtaya gelmedi</summary><p>Tahta o sırada kapalıysa gelmez; komutlar yalnızca açık tahtalara ulaşır. Tahta açıkken yeniden gönderin.</p></details>
+<details><summary>Güncellemeye bastım, tahta eski sürümde kaldı</summary><p>Güncelleme başarısız olursa tahta kendiliğinden eski sürüme döner ve çalışmayı sürdürür. Birkaç dakika sonra yeniden deneyin; yinelenirse bize yazın.</p></details>
+<details><summary>Panel “Lisans süresi doldu” diyor</summary><p><a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a> adresine yazın. Lisans yokken tahtalar kilitlenmez, normal açılır; yenilenince tahtalar birkaç saniye içinde kendiliğinden yeniden etkinleşir.</p></details>
+</main>
+<footer>ACB Tahta · <a href="index.html">Ana sayfa</a> · <a href="panel.html">Panele giriş</a> · <a href="mailto:acbtahta@gmail.com">acbtahta@gmail.com</a></footer>
 </body>
 </html>
