@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.6.0"
+SURUM = "0.7.0"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -40,6 +40,11 @@ CSS = b"""
 #tarih { color: #9fb8cc; }
 #aciklama { color: #d6e2ec; }
 #goster { background-color: #000000; }
+#ders { color: #ffd166; font-weight: bold; }
+#duyuru { background-color: rgba(16, 32, 46, 0.97); }
+#duyuruacil { background-color: #b3261e; }
+#duyuruyazi { color: #ffffff; font-weight: bold; }
+#duyurubaslik { color: #ffd166; font-weight: bold; }
 #sayac { background-color: #10202e; }
 #sayacbitti { background-color: #b3261e; }
 #sayacyazi { color: #ffffff; font-weight: bold; }
@@ -192,6 +197,12 @@ class Ekran:
         self.sayac_etiket = None
         self.sayac_bicim = None      # (id, tam ekran mı)
         self.sayac_caldi = None      # süre bitti sesi hangi sayaç için çalındı
+        self.kareler = []            # kilit ekranında dönen görseller: [{"yol", "s"}]
+        self.kare_no = 0
+        self.kare_zaman = 0
+        self.duyuru_pencere = None   # tahta açıkken duyuru penceresi
+        self.duyuru_no = None
+        self.duyuru_ses_zaman = 0
         os.makedirs(ONBELLEK, exist_ok=True)
         try:
             with open(os.path.join(ONBELLEK, "duvar")) as f:
@@ -257,6 +268,8 @@ class Ekran:
             ust_sag.pack_start(e, False, False, 0)
         ust.pack_start(ust_sol, True, True, 0)
         ust.pack_end(ust_sag, False, False, 0)
+        self.e_ders = etiket("ders", 26)         # "Dersin başlamasına 4 dk"
+        ust.set_center_widget(self.e_ders)
         katman.add_overlay(ust)
 
         kutu = self.kutu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(60 * b))
@@ -319,6 +332,23 @@ class Ekran:
         kutu.pack_start(sol, False, False, 0)
         kutu.pack_start(sag, False, False, 0)
         katman.add_overlay(kutu)
+
+        # Duyuru / acil durum: kilit ekranının üstünü tamamen kaplar (tahta açıkken ayrı pencerede gösterilir).
+        self.duyuru_kutu = Gtk.EventBox()
+        self.duyuru_kutu.set_name("duyuru")
+        dk = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(30 * b))
+        dk.set_valign(Gtk.Align.CENTER)
+        self.e_duyuru_baslik = etiket("duyurubaslik", 34, "DUYURU")
+        self.e_duyuru = etiket("duyuruyazi", 64)
+        self.e_duyuru.set_max_width_chars(30)
+        for e in (self.e_duyuru_baslik, self.e_duyuru):
+            dk.pack_start(e, False, False, 0)
+        for kenarlik in (dk.set_margin_start, dk.set_margin_end):
+            kenarlik(int(80 * b))
+        self.duyuru_kutu.add(dk)
+        dk.show_all()                            # içerik hazır; kutunun kendisi duyuru gelene kadar gizli
+        self.duyuru_kutu.set_no_show_all(True)
+        katman.add_overlay(self.duyuru_kutu)
         w.add(katman)
         katman.show_all()
         for c in sag.get_children():
@@ -410,19 +440,16 @@ class Ekran:
                     self.matris = None
             self.alan.queue_draw()
 
-        # kilit ekranı görseli
+        # kilit ekranı görseli: tahtaya özel görsel (varsa) + teneffüs panosundaki görseller sırayla döner
         g = d.get("gorsel")
-        gs = g["s"] if g else None
+        kareler = ([g] if g else []) + list((d.get("pano") or {}).get("liste") or [])
+        gs = "|".join(k["s"] for k in kareler) or None
         if gs != self.resim_s:
             self.resim_s = gs
-            self.resim = None
-            if g:
-                try:
-                    self.resim = GdkPixbuf.Pixbuf.new_from_file(g["yol"])
-                except Exception:
-                    self.resim = None
+            self.kareler = kareler
+            self.kare_no = 0
+            self.kare_yukle()
             self.tus_acik = False
-            self.arka.queue_draw()
         self.yerlesim()
 
         # duvar kâğıdı
@@ -475,6 +502,8 @@ class Ekran:
                 self.oynatici_baslat(dict(y, p=d.get("p", "")))
 
         self.sayac_guncelle()
+        self.duyuru_guncelle()
+        self.e_ders.set_text(self.ders_yazisi(d.get("ders")))
         if d.get("k", True):
             self.resim_kapat()               # tahta kilitlenince gönderilen görsel ekranda kalmaz
         if d.get("k", True) and not y:
@@ -487,6 +516,109 @@ class Ekran:
                 self.yerlesim()
             self.klavye_birak()
             self.pencere.hide()
+
+    # ---------- kilit ekranında dönen görseller ----------
+    def kare_yukle(self):
+        self.kare_zaman = time.time()
+        self.resim = None
+        if self.kareler:
+            try:
+                self.resim = GdkPixbuf.Pixbuf.new_from_file(self.kareler[self.kare_no % len(self.kareler)]["yol"])
+            except Exception:
+                self.resim = None
+        self.arka.queue_draw()
+
+    def kare_ilerlet(self):
+        """Birden fazla görsel varsa, süresi dolunca sıradakine geçer (yalnızca kilit ekranı görünürken)."""
+        if len(self.kareler) < 2 or not self.durum.get("k", True):
+            return
+        sn = max(5, int((self.durum.get("pano") or {}).get("sn", 10) or 10))
+        if time.time() - self.kare_zaman >= sn:
+            self.kare_no = (self.kare_no + 1) % len(self.kareler)
+            self.kare_yukle()
+
+    @staticmethod
+    def ders_yazisi(ders, simdi=None):
+        if not ders:
+            return ""
+        kalan = ders.get("an", 0) - (simdi if simdi is not None else time.time())
+        if kalan <= 0:
+            return ""
+        dk = int(math.ceil(kalan / 60.0))
+        return ("Dersin bitmesine %d dk" if ders.get("t") == "biter" else "Dersin başlamasına %d dk") % dk
+
+    # ---------- duyuru ve acil durum ----------
+    def ses(self, ad):
+        for komut in (["canberra-gtk-play", "-i", ad], ["paplay", "/usr/share/sounds/freedesktop/stereo/%s.oga" % ad]):
+            try:
+                subprocess.Popen(komut, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except Exception:
+                continue
+
+    def duyuru_guncelle(self):
+        dy = self.durum.get("duyuru")
+        kilit_gorunur = self.durum.get("k", True) and not self.durum.get("yayin")
+        if not dy:
+            self.duyuru_kutu.hide()
+            if self.duyuru_pencere is not None:
+                self.duyuru_pencere.destroy()
+                self.duyuru_pencere = None
+            self.duyuru_no = None
+            return
+        acil = bool(dy.get("acil"))
+        if acil and time.time() - self.duyuru_ses_zaman >= 4:      # acil durumda uyarı sesi 4 saniyede bir yinelenir
+            self.duyuru_ses_zaman = time.time()
+            self.ses("alarm-clock-elapsed")
+        elif not acil and self.duyuru_no != dy.get("id"):
+            self.ses("message")
+        if kilit_gorunur:
+            if self.duyuru_pencere is not None:
+                self.duyuru_pencere.destroy()
+                self.duyuru_pencere = None
+            self.duyuru_kutu.set_name("duyuruacil" if acil else "duyuru")
+            self.e_duyuru_baslik.set_text("ACİL DURUM" if acil else "DUYURU")
+            self.e_duyuru.set_text(dy.get("metin", ""))
+            self.duyuru_kutu.show()
+        else:
+            self.duyuru_kutu.hide()
+            if self.duyuru_pencere is None or self.duyuru_no != dy.get("id"):
+                if self.duyuru_pencere is not None:
+                    self.duyuru_pencere.destroy()
+                b = self.b
+                w = Gtk.Window(title="ACB Tahta - Duyuru")
+                w.set_name("duyuruacil" if acil else "duyuru")
+                w.set_decorated(False)
+                w.set_keep_above(True)
+                w.set_skip_taskbar_hint(True)
+                kutu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(30 * b))
+                kutu.set_valign(Gtk.Align.CENTER)
+                baslik = Gtk.Label(label="ACİL DURUM" if acil else "DUYURU")
+                baslik.set_name("duyurubaslik")
+                baslik.modify_font(font(34 * b))
+                yazi = Gtk.Label(label=dy.get("metin", ""))
+                yazi.set_name("duyuruyazi")
+                yazi.modify_font(font(64 * b))
+                yazi.set_line_wrap(True)
+                yazi.set_max_width_chars(30)
+                yazi.set_justify(Gtk.Justification.CENTER)
+                tamam = Gtk.Button(label="Tamam, gördüm")
+                tamam.get_style_context().add_class("kapat")
+                tamam.modify_font(font(24 * b))
+                tamam.set_halign(Gtk.Align.CENTER)
+                kimlik = dy.get("id")
+                tamam.connect("clicked", lambda *a: self.gonder({"duyuru_kapat": kimlik}))
+                for e in (baslik, yazi, tamam):
+                    kutu.pack_start(e, False, False, 0)
+                for kenarlik in (kutu.set_margin_start, kutu.set_margin_end):
+                    kenarlik(int(80 * b))
+                w.add(kutu)
+                w.connect("delete-event", lambda *a: True)
+                w.show_all()
+                w.fullscreen()
+                self.duyuru_pencere = w
+            self.duyuru_pencere.present()
+        self.duyuru_no = dy.get("id")
 
     # ---------- telefondan gönderilen görsel ----------
     def resim_goster(self, yol):
@@ -766,6 +898,9 @@ class Ekran:
         else:
             self.e_tarih.set_text(tarih_yazisi())
         self.sayac_guncelle()
+        self.duyuru_guncelle()
+        self.kare_ilerlet()
+        self.e_ders.set_text(self.ders_yazisi(self.durum.get("ders")))
         if self.sok is None:
             self.baglan()
         if self.oynatici is not None and self.izlenebilir and self.oynatici.poll() is not None:

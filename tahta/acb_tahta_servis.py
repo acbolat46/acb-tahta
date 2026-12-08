@@ -5,7 +5,7 @@ import subprocess, urllib.request, urllib.parse, urllib.error, http.client
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.6.0"
+SURUM = "0.7.0"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -20,7 +20,7 @@ DINLE_SURE = 25        # merkezi sunucuda uzun bekleme (sn)
 LISANS_N = 28798159565353262150222235002377816259264742656427277776765654137584945336252952377006825642954475114574739061062347649602702108754566001617805151703462974099036738241210370483996927187343171626859378666424276467790263868492366398515502924254979977600499104768478778507851041693755754340923069808937910347194539885829192565790194129057954813558378294507850288949511153919305752758383082648142993211998581291203807149253125711018446436650787645436850512927761170825603709421238313063091612687165108238498744263779941367622365766277225960574763685388975339351865633303581904978949998869814051240646407771484104898253589
 LISANS_E = 65537
 LISANS_EK_SURE = 7     # bitişten sonra tanınan gün
-YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle", "sayac", "sayac-dur")
+YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle", "sayac", "sayac-dur", "duyuru", "duyuru-kapat")
 ACIK_KAL = VERI + "/acik-kal.json"        # güncelleme sırasında açık olan tahta, yeniden başlayınca açık kalsın diye
 
 
@@ -164,6 +164,22 @@ def olaylar(program, gun):
     return sorted(o)
 
 
+def ders_bilgisi(program, simdi):
+    """Kilit ekranındaki sayaç için: şu an ders varsa bitişini, yoksa (bir saat içindeyse) sıradaki dersin başlangıcını verir."""
+    try:
+        if not program or simdi.isoweekday() not in program.get("g", []):
+            return None
+        dersler = sorted((_saat(simdi, x[0]), _saat(simdi, x[1])) for x in program.get("d", []))
+        for bas, bit in dersler:
+            if bas <= simdi < bit:
+                return {"t": "biter", "an": int(bit.timestamp())}
+            if simdi < bas:
+                return {"t": "baslar", "an": int(bas.timestamp())} if (bas - simdi).total_seconds() <= 3600 else None
+    except Exception:
+        pass
+    return None
+
+
 class KaliciBaglanti:
     """Veritabanına açık tutulan tek bağlantı. Sık yoklamada her seferinde yeniden bağlanmayı (ve boşa
     harcanan internet kotasını) önler. Vekil sunucu kullanılan ağlarda devre dışı kalır."""
@@ -227,6 +243,11 @@ class Servis:
         self.yn = secrets.token_hex(8)           # yönetici komutları için tek kullanımlık sayı
         self.oturum = None                       # tahtayı açan karekodun sayısı
         self.sayac = None                        # geri sayım: {"id", "bitis", "tam", "kim"}
+        self.duyuru = None                       # {"id", "metin", "acil", "bitis"}
+        self.pano_sn = 10                        # teneffüs panosu: her görselin ekranda kalma süresi
+        self.pano_istenen = []                   # sunucunun istediği görsellerin özetleri, sırayla
+        self.pano = []                           # indirilmiş olanlar: [{"yol", "s"}]
+        self.son_ders = None
         self.m_acil = ""                         # acil durum kodunun özeti (kodun kendisi tahtada tutulmaz)
         try:
             # Program güncelleme için yeniden başladıysa ve tahta o sırada açıktıysa dersi bölme: açık kal.
@@ -278,6 +299,9 @@ class Servis:
                 if m.get("okul"):
                     self.a["okul"] = m["okul"]
                 self.m_acil = str(m.get("acil") or "")
+                self.pano_sn = int((m.get("pano") or {}).get("sn", 10))
+                self.pano_istenen = [str(x) for x in (m.get("pano") or {}).get("sha", [])]
+                self.pano_kur()
             except Exception:
                 pass
         else:
@@ -451,12 +475,26 @@ class Servis:
             self.program = a.get("program")
             gunluk("Program güncellendi")
         self.m_acil = str(a.get("acil") or "")
+        pano = a.get("pano") if isinstance(a.get("pano"), dict) else {}
+        try:
+            self.pano_sn = max(5, min(int(pano.get("sn", 10)), 120))
+        except Exception:
+            self.pano_sn = 10
+        istenen = [e for e in pano.get("liste", []) if isinstance(e, dict) and re.fullmatch(r"[0-9a-f]{64}", str(e.get("sha", "")))][:12]
+        self.pano_istenen = [e["sha"] for e in istenen]
+        for e in istenen:
+            if not os.path.exists(self.pano_yolu(e["sha"])) and ("pano", e["sha"]) not in self.indiriliyor:
+                self.indiriliyor.add(("pano", e["sha"]))
+                self.indir_kuyruk.put(("gorsel", "pano", e))
+        if self.pano_kur():
+            self.yayinla()
         if a.get("okul") and a["okul"] != self.a.get("okul"):
             self.a["okul"] = str(a["okul"])       # okulun adı sunucuda değişmişse kilit ekranında da değişir
             self.yayinla()
         try:
             with open(VERI + "/merkez.json", "w", encoding="utf-8") as f:
-                json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", ""), "acil": self.m_acil}, f)
+                json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", ""), "acil": self.m_acil,
+                           "pano": {"sn": self.pano_sn, "sha": self.pano_istenen}}, f)
         except Exception:
             pass
         for tur in ("kilit", "duvar"):
@@ -473,6 +511,31 @@ class Servis:
         if self.etkin() != onceki:
             gunluk("Lisans:", "geçerli" if self.etkin() else "geçersiz", "bitiş", self.m_lisans["b"])
             self.degisti()
+
+    def pano_yolu(self, sha):
+        return f"{VERI}/gorsel/pano-{sha[:12]}.jpg"
+
+    def pano_kur(self):
+        """İstenen sıradaki, diske inmiş görsellerden panoyu kurar. Değiştiyse True döner."""
+        yeni = [{"yol": self.pano_yolu(sha), "s": sha} for sha in self.pano_istenen if os.path.exists(self.pano_yolu(sha))]
+        degisti = yeni != self.pano
+        self.pano = yeni
+        return degisti
+
+    def duyuru_komutu(self, e, x):
+        if e == "duyuru":
+            metin = re.sub(r"\s+", " ", str(x.get("metin", ""))).strip()[:300]
+            if not metin:
+                return
+            try:
+                sn = max(10, min(int(x.get("sn", 60)), 1800))
+            except Exception:
+                sn = 60
+            self.duyuru = {"id": secrets.token_hex(4), "metin": metin, "acil": bool(x.get("acil")), "bitis": time.time() + sn}
+            gunluk("ACİL DURUM YAYINI" if self.duyuru["acil"] else "Duyuru", "-", metin[:60])
+        else:
+            self.duyuru = None
+        self.yayinla()
 
     def m_komut(self, k):
         e = str(k.get("e", ""))
@@ -701,7 +764,8 @@ class Servis:
                 "qr": (f"{self.a['p'].rstrip('/')}/o.html" if self.merkez else self.a["p"]) + f"#t={self.tid}&n={self.qr[0]}",
                 "bekle": max(0, int(self.bekle - time.time())),
                 "gorsel": self.gorsel["kilit"], "duvar": self.gorsel["duvar"],
-                "yayin": self.yayin, "isler": self.isler, "sayac": self.sayac}
+                "yayin": self.yayin, "isler": self.isler, "sayac": self.sayac, "duyuru": self.duyuru,
+                "pano": {"sn": self.pano_sn, "liste": self.pano}, "ders": self.son_ders}
 
     def yayinla(self):
         veri = (json.dumps(self.durum()) + "\n").encode()
@@ -802,6 +866,8 @@ class Servis:
             self.yayin_bitir()
         elif e in ("sayac", "sayac-dur"):
             self.sayac_komutu(e, x)
+        elif e in ("duyuru", "duyuru-kapat"):
+            self.duyuru_komutu(e, x)
         elif e == "dosya":
             self.indir_kuyruk.put(("dosya", x))
         elif e == "video":
@@ -924,6 +990,13 @@ class Servis:
 
     def zaman_kontrol(self, simdi):
         """self.son ile simdi arasına düşen ders bitişlerinde kilitler, kapanış saatinde kapatır."""
+        if self.duyuru and time.time() > self.duyuru["bitis"]:
+            self.duyuru = None
+            self.yayinla()
+        ders = ders_bilgisi(self.program, simdi)
+        if ders != self.son_ders:                # ders başladı/bitti: kilit ekranındaki sayaç değişir
+            self.son_ders = ders
+            self.yayinla()
         if self.sayac and time.time() > self.sayac["bitis"] + 20:
             self.sayac = None                    # süre bitti uyarısı 20 sn göründü, sayaç kapanır
             self.yayinla()
@@ -969,6 +1042,10 @@ class Servis:
         elif tur == "gorsel-hazir":
             _, hedef, sha, yol = o
             self.indiriliyor.discard((hedef, sha))
+            if hedef == "pano":
+                if self.pano_kur():
+                    self.yayinla()
+                return
             self.gorsel[hedef] = {"yol": yol, "s": sha}
             self.gorsel_kaydet()
             gunluk("Görsel güncellendi:", hedef)
@@ -1089,6 +1166,11 @@ class Servis:
                             os.unlink(is_["yol"])
                         except Exception:
                             pass
+        elif "duyuru_kapat" in m:
+            # Tahta açıkken öğretmen "Tamam"a basabilir; kilitli tahtada duyuruyu yalnızca yönetici kaldırır.
+            if self.duyuru and self.duyuru["id"] == m["duyuru_kapat"] and not self.kilitli:
+                self.duyuru = None
+                self.yayinla()
         elif "sayac_kapat" in m:
             if self.sayac and self.sayac["id"] == m["sayac_kapat"]:
                 self.sayac = None
