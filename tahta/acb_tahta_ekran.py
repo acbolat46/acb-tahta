@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ACB Tahta - kilit ekranı ve oturum yardımcısı (oturum açan kullanıcıyla çalışır; sır tutmaz)
 # Görevleri: kilit ekranını göstermek, duvar kâğıdını ayarlamak, gelen dosyayı masaüstüne koymak, video oynatmak.
-import os, re, json, math, socket, time, shutil, signal, subprocess
+import os, re, json, math, socket, time, shutil, signal, subprocess, threading
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.8.0"
+SURUM = "0.8.1"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -181,9 +181,116 @@ def oynatici_komutu(y):
     return (["xdg-open", hedef], False)
 
 
+# ---------- tahta kilitlenince oynayan video ve sesi duraklatma ----------
+KENDI_SESLERIMIZ = ("canberra-gtk-play", "paplay")
+SUSTURULAN = os.path.join(ONBELLEK, "susturulan.json")
+medya_kilidi = threading.Lock()
+medya_no = [0]
+
+
+def _calistir(komut, sure=4):
+    try:
+        return subprocess.run(komut, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=sure).stdout.decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+def oynaticilari_duraklat():
+    """Tarayıcı (YouTube vb.), VLC ve benzeri oynatıcılara ‘duraklat’ der. Kapatmaz; öğretmen dönünce kaldığı yerden sürdürür."""
+    adlar = []
+    if shutil.which("dbus-send"):
+        cikti = _calistir(["dbus-send", "--session", "--dest=org.freedesktop.DBus", "--type=method_call", "--print-reply",
+                           "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames"])
+        adlar = re.findall(r'"(org\.mpris\.MediaPlayer2\.[^"]+)"', cikti)
+        for ad in adlar:
+            _calistir(["dbus-send", "--session", "--dest=" + ad, "--type=method_call", "--print-reply", "--reply-timeout=2000",
+                       "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player.Pause"], 3)
+    elif shutil.which("gdbus"):
+        cikti = _calistir(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+                           "--method", "org.freedesktop.DBus.ListNames"])
+        adlar = re.findall(r"'(org\.mpris\.MediaPlayer2\.[^']+)'", cikti)
+        for ad in adlar:
+            _calistir(["gdbus", "call", "--session", "--timeout", "2", "--dest", ad, "--object-path", "/org/mpris/MediaPlayer2",
+                       "--method", "org.mpris.MediaPlayer2.Player.Pause"], 3)
+    elif shutil.which("playerctl"):
+        _calistir(["playerctl", "-a", "pause"], 3)
+    return adlar
+
+
+def kalan_sesleri_sustur():
+    """Duraklat komutunu dinlemeyen programların sesini kısar; kilit açılınca geri açılır."""
+    if not shutil.which("pactl"):
+        return []
+    try:
+        akislar = json.loads(_calistir(["pactl", "-f", "json", "list", "sink-inputs"]) or "[]")
+    except Exception:
+        return []
+    susturulan = []
+    for a in akislar if isinstance(akislar, list) else []:
+        try:
+            oz = a.get("properties") or {}
+            if a.get("corked") or a.get("mute") or oz.get("application.process.binary") in KENDI_SESLERIMIZ:
+                continue
+            no = int(a["index"])
+            _calistir(["pactl", "set-sink-input-mute", str(no), "1"], 3)
+            susturulan.append(no)
+        except Exception:
+            continue
+    return susturulan
+
+
+def sesleri_geri_ac():
+    try:
+        with open(SUSTURULAN) as f:
+            liste = json.load(f)
+        os.remove(SUSTURULAN)
+    except Exception:
+        return
+    for no in liste if isinstance(liste, list) else []:
+        _calistir(["pactl", "set-sink-input-mute", str(int(no)), "0"], 3)
+
+
+def medya_duraklat(yayin_var):
+    medya_no[0] += 1
+    benim = medya_no[0]
+
+    def is_():
+        try:
+            oynaticilari_duraklat()
+            if yayin_var():
+                return                       # yönetici video yayınlıyor: onun sesine dokunma
+            time.sleep(1.5)                  # oynatıcılara durmaları için süre tanı
+            with medya_kilidi:
+                if benim != medya_no[0] or yayin_var():
+                    return                   # bu arada tahta açıldı
+                liste = kalan_sesleri_sustur()
+                if liste:
+                    eski = []
+                    try:
+                        with open(SUSTURULAN) as f:
+                            eski = json.load(f)
+                    except Exception:
+                        pass
+                    os.makedirs(ONBELLEK, exist_ok=True)
+                    with open(SUSTURULAN, "w") as f:
+                        json.dump(sorted(set(eski) | set(liste)), f)
+        except Exception as h:
+            print("medya duraklatılamadı:", h, flush=True)
+    threading.Thread(target=is_, daemon=True).start()
+
+
+def medya_serbest():
+    medya_no[0] += 1
+
+    def is_():
+        with medya_kilidi:
+            sesleri_geri_ac()
+    threading.Thread(target=is_, daemon=True).start()
+
+
 class Ekran:
     def __init__(self):
-        self.durum = {"k": True, "qr": "", "ad": "", "bekle": 0, "hata": "Servis bekleniyor…", "ag": False}
+        self.durum = {"k": True, "qr": "", "ad": "", "bekle": 0, "hata": "Servis bekleniyor…", "ag": False, "bekleniyor": True}
         self.sok = None
         self.tampon = b""
         self.girilen = ""
@@ -386,7 +493,7 @@ class Ekran:
             pass
         self.sok = None
         # servis yoksa kilitli kal, yayını bırak
-        self.durum = dict(self.durum, k=True, yayin=None, isler=[], hata="Servis bekleniyor…")
+        self.durum = dict(self.durum, k=True, yayin=None, isler=[], hata="Servis bekleniyor…", bekleniyor=True)
         self.uygula()
 
     def oku(self, fd, kosul):
@@ -427,6 +534,16 @@ class Ekran:
             self.oynatici_durdur()
             Gtk.main_quit()
             return
+        # tahta kilitlendiği an oynayan video ve ses duraklatılır
+        # (program açılırken ya da servis koptuğunda görünen geçici kilitte değil: güncellemede öğretmenin videosu durmasın)
+        if not d.get("bekleniyor"):
+            k = bool(d.get("k", True))
+            if k != getattr(self, "onceki_k", None):
+                self.onceki_k = k
+                if k:
+                    medya_duraklat(lambda: bool(self.durum.get("yayin")))
+                else:
+                    medya_serbest()
         self.e_okul.set_text(d.get("okul") or "ACB Tahta")
         self.e_baslik.set_text(d.get("ad") or "")
         if d.get("bekle"):
