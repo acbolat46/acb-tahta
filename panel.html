@@ -72,7 +72,7 @@ const enc = s => new TextEncoder().encode(s);
 const kacis = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const siteTabani = () => new URL(".", location.href).href;
 const tarihYaz = s => String(s).split("-").reverse().join(".");
-let token = null, okul = null, tahtalar = [], yoklama = null, onay = {}, siteSurumu = null;
+let token = null, okul = null, ben = { ad: "", asil: true }, tahtalar = [], yoklama = null, onay = {}, siteSurumu = null;
 const secili = new Set();
 try { token = localStorage.getItem("acbokul"); } catch (e) {}
 
@@ -141,8 +141,8 @@ function girisGoster(mesaj) {
 const GUNLER = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
 async function panelGoster() {
   icerik.innerHTML = `<div class="not">Yükleniyor…</div>`;
-  try { const j = await api("durum"); okul = j.okul; tahtalar = j.tahtalar; } catch (e) { if (token) icerik.innerHTML = `<div class="kart">${kacis(e.message)}</div>`; return; }
-  $("#rol").textContent = okul.ad;
+  try { const j = await api("durum"); okul = j.okul; tahtalar = j.tahtalar; ben = j.ben || ben; } catch (e) { if (token) icerik.innerHTML = `<div class="kart">${kacis(e.message)}</div>`; return; }
+  $("#rol").textContent = okul.ad + (ben.ad && ben.ad !== "Yönetici" ? " · " + ben.ad : "");
   icerik.innerHTML = `
     <div class="kart" id="lisansKutu" style="display:none;margin-bottom:14px;border-color:#d9a441"></div>
     <h2>Tahtalar</h2>
@@ -215,6 +215,7 @@ async function panelGoster() {
         <label>Mevcut şifre</label><input type="password" id="eskiSifre" autocomplete="current-password">
         <label>Yeni şifre (en az 8 karakter)</label><input type="password" id="yeniSifre" autocomplete="new-password">
         <div class="sira" style="margin-top:10px"><button class="ikincil" id="sifreDegis">Şifreyi değiştir</button><button class="ikincil" id="cikisDugme">Çıkış yap</button></div>
+        <div id="yardimciKutu"></div>
       </div></div>
     </div>
     <div class="ikili">
@@ -284,7 +285,7 @@ async function panelGoster() {
     try { await api("sifre", { eski: $("#eskiSifre").value, yeni: $("#yeniSifre").value }); $("#eskiSifre").value = $("#yeniSifre").value = ""; bildir("Şifre değiştirildi"); }
     catch (e) { bildir(e.message); }
   };
-  lisansCiz(); listeCiz(); ogretmenleriCiz(); programYukle(); panoYukle();
+  lisansCiz(); listeCiz(); ogretmenleriCiz(); programYukle(); panoYukle(); yardimcilariCiz();
   fetch(new URL("tahta/liste.json", siteTabani()), { cache: "no-store" }).then(r => r.json()).then(l => { siteSurumu = l.surum; listeCiz(); }).catch(() => {});
   clearInterval(yoklama);
   yoklama = setInterval(() => { if (!document.hidden) yenile(); }, 3000);
@@ -462,6 +463,42 @@ async function gorselGonder() {
 async function gorselYaz(fid) {
   try { await api("gorsel", { tur: document.querySelector("input[name=gh]:checked").value, fid, tahtalar: hedefler() }); bildir(fid ? "Görsel gönderildi" : "Görsel kaldırıldı"); }
   catch (e) { bildir(e.message); }
+}
+
+/* ---------- yardımcı yöneticiler ---------- */
+async function yardimcilariCiz() {
+  const k = $("#yardimciKutu"); if (!k) return;
+  let j; try { j = await api("yardimcilar"); } catch (e) { return; }
+  if (!j.ben.asil) { k.innerHTML = `<p class="not" style="margin-top:14px">Yardımcı yönetici olarak giriş yaptınız: <b>${kacis(j.ben.ad)}</b>. Yönetici ekleme ve çıkarma işlemlerini okulun asıl yöneticisi yapar.</p>`; return; }
+  k.innerHTML = `<h2 style="margin-top:18px">Adınız</h2>
+    <div class="sira"><input type="text" id="benAd" maxlength="60" placeholder="Örnek: Ahmet Yıldız" value="${kacis(j.ben.ad === "Yönetici" ? "" : j.ben.ad)}" style="flex:1;min-width:150px"><button class="ikincil" id="benAdKaydet">Kaydet</button></div>
+    <p class="not">Kayıtlarda ve “kim açtı” bilgisinde bu ad görünür. Boş bırakırsanız “Yönetici” yazar.</p>
+    <h2 style="margin-top:18px">Yardımcı yöneticiler</h2>
+    <p class="not" style="margin-top:0">Müdür yardımcıları kendi e-posta ve şifreleriyle girsin; yaptıkları işlemler kayıtlarda adlarıyla görünür. Şifrenizi paylaşmanız gerekmez.</p>
+    <div id="yrdListe">${!j.yardimcilar.length ? `<p class="not">Henüz yardımcı yönetici yok.</p>` : j.yardimcilar.map(y =>
+      `<div class="panoSatir"><span><b>${kacis(y.ad)}</b> · ${kacis(y.eposta)}</span><button class="ikincil kucuk" data-yrdsifre="${y.id}">Şifre yenile</button><button class="ikincil kucuk" data-yrdsil="${y.id}">Sil</button></div>`).join("")}</div>
+    <label>Adı soyadı</label><input type="text" id="yrdAd" maxlength="60">
+    <label>E-posta adresi</label><input type="email" id="yrdEposta" autocomplete="off">
+    <label>Şifresi (en az 8 karakter)</label><input type="text" id="yrdSifre" autocomplete="off">
+    <div style="margin-top:10px"><button id="yrdEkle">Yardımcı yönetici ekle</button></div>`;
+  $("#benAdKaydet").onclick = async () => {
+    try { ben.ad = (await api("ad", { ad: $("#benAd").value })).ad; $("#rol").textContent = okul.ad + (ben.ad !== "Yönetici" ? " · " + ben.ad : ""); bildir("Adınız kaydedildi"); } catch (e) { bildir(e.message); }
+  };
+  $("#yrdEkle").onclick = async () => {
+    try { await api("yardimci", { ad: $("#yrdAd").value, eposta: $("#yrdEposta").value, sifre: $("#yrdSifre").value }); bildir("Yardımcı yönetici eklendi; e-posta ve şifresini kendisine iletin"); yardimcilariCiz(); }
+    catch (e) { bildir(e.message, true); }
+  };
+  k.querySelectorAll("[data-yrdsil]").forEach(b => b.onclick = () => ikiAdim(b, "yrd" + b.dataset.yrdsil, "Emin misiniz?", async () => {
+    try { await api(`yardimci/${b.dataset.yrdsil}/sil`, {}); bildir("Yardımcı yönetici silindi; artık giriş yapamaz"); yardimcilariCiz(); } catch (e) { bildir(e.message); }
+  }));
+  k.querySelectorAll("[data-yrdsifre]").forEach(b => b.onclick = async () => {
+    const yeni = Array.from(crypto.getRandomValues(new Uint8Array(10)), x => "abcdefghjkmnpqrstuvwxyz23456789"[x % 31]).join("");
+    try {
+      await api(`yardimci/${b.dataset.yrdsifre}`, { sifre: yeni });
+      const satir = b.closest(".panoSatir"); satir.insertAdjacentHTML("afterend", `<p class="not" style="color:#ffd166">Yeni şifre: <b style="font-family:ui-monospace,Consolas,monospace;font-size:17px">${yeni}</b> — kendisine iletin. Bu yazı sayfa yenilenince kaybolur.</p>`);
+      bildir("Şifre yenilendi; açık oturumları kapandı");
+    } catch (e) { bildir(e.message); }
+  });
 }
 
 /* ---------- teneffüs panosu ---------- */
