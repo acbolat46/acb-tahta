@@ -20,6 +20,14 @@
   button.tehlike { background:#d2554d; } button.ikincil { background:#2a4660; }
   .uyari { background:#4a3a14; border:1px solid #8a6d1f; color:#ffe2a6; border-radius:12px; padding:12px 14px; font-size:16px; margin-bottom:14px; text-align:left; }
   .hata { color:#ffb4ad; font-weight:600; min-height:26px; margin-top:8px; }
+  .araclar { margin-top:18px; text-align:left; } .araclar h3 { font-size:15px; color:#8fa6b8; margin:18px 0 0; font-weight:600; text-transform:uppercase; letter-spacing:.5px; }
+  .buyuk { display:block; text-align:center; font-size:21px; font-weight:700; border-radius:12px; padding:16px; color:#fff; background:#2f80c9; margin-top:10px; cursor:pointer; }
+  .buyuk.ikincil { background:#2a4660; } .buyuk input { display:none; }
+  .sureler { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:10px; } .sureler button { margin:0; padding:14px 0; font-size:20px; background:#2a4660; }
+  .sureler button.secili { background:#7a5cc9; }
+  .ikili { display:grid; grid-template-columns:1fr 1fr; gap:8px; } .ikili button { margin-top:10px; }
+  .secenek { display:flex; gap:18px; margin-top:12px; font-size:18px; } .secenek input { width:auto; }
+  #bilgi { min-height:28px; margin-top:12px; text-align:center; font-weight:600; color:#9be3c0; } #bilgi.kotu { color:#ffb4ad; }
 </style>
 </head>
 <body>
@@ -79,14 +87,29 @@ function adSor(kod) {
 async function ac(tahta, n) {
   if (!token) return tanimsiz();
   const yedek = `<div id="yedek" style="display:none"><p class="not">Tahtanın interneti yok gibi. Tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup bu kodu girin:</p><div class="kod" id="kod"></div></div>
-    <button class="ikincil" id="tekrar" style="display:none">Tekrar dene</button><button class="tehlike" id="kilitle" style="display:none">Dersim bitti, tahtayı kilitle</button>`;
+    <button class="ikincil" id="tekrar" style="display:none">Tekrar dene</button>
+    <div class="araclar" id="araclar" style="display:none">
+      <h3>Tahtaya gönder</h3>
+      <label class="buyuk">📷 Fotoğraf çek<input type="file" id="fCek" accept="image/*" capture="environment"></label>
+      <label class="buyuk ikincil">🖼 Dosya seç<input type="file" id="fSec"></label>
+      <button class="ikincil" id="bagAc" style="margin-top:10px">🔗 Bağlantı gönder</button>
+      <div id="bagKutu" style="display:none"><input id="bagAdres" inputmode="url" placeholder="https://..." style="margin-top:10px;font-size:18px;text-align:left"><button id="bagGonder" style="margin-top:8px">Tahtada aç</button></div>
+      <div id="bilgi"></div>
+      <h3>Geri sayım</h3>
+      <div class="sureler" id="sureler">${[1, 2, 5, 10, 15, 20, 30, 40].map(x => `<button data-dk="${x}">${x} dk</button>`).join("")}</div>
+      <input id="ozelDk" inputmode="numeric" placeholder="Başka süre (dakika)" style="margin-top:8px;font-size:18px">
+      <div class="secenek"><label><input type="radio" name="gor" value="1" checked> Tam ekran</label><label><input type="radio" name="gor" value="0"> Köşede</label></div>
+      <button id="sayBaslat">⏱ Başlat</button>
+      <div class="ikili" id="sayKontrol" style="display:none"><button class="ikincil" id="sayEkle">+1 dakika</button><button class="tehlike" id="sayDur">Durdur</button></div>
+    </div>
+    <button class="tehlike" id="kilitle" style="display:none">Dersim bitti, tahtayı kilitle</button>`;
   kart("⏳", "Tahta açılıyor…", `<p class="not" id="tahtaAd"></p>` + yedek);
   async function dene() {
     $("#simge").textContent = "⏳"; $("#durum").textContent = "Tahta açılıyor…"; $("#tekrar").style.display = "none";
     try {
       const j = await api("ac", { token, tahta, n });
       $("#tahtaAd").textContent = j.tahta; $("#kod").textContent = j.kod;
-      if (j.acildi) { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#kilitle").style.display = ""; }
+      if (j.acildi) { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px"; }
       else { $("#simge").textContent = "⌨️"; $("#durum").textContent = "Tahta yanıt vermedi"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; }
     } catch (e) {
       if (e.kod === 401) { token = null; try { localStorage.removeItem("acbogretmen"); } catch (h) {} return tanimsiz(e.message); }
@@ -95,10 +118,59 @@ async function ac(tahta, n) {
     }
   }
   $("#tekrar").onclick = dene;
+
+  /* ----- tahtaya gönder ve geri sayım (yalnızca bu telefonun açtığı tahtada çalışır) ----- */
+  const bilgi = (m, kotu) => { const b = $("#bilgi"); b.textContent = m; b.className = kotu ? "kotu" : ""; };
+  const hataYaz = e => bilgi(e.kod ? e.message : "İnternet yok. Telefonunuzun internetini kontrol edin.", true);
+  async function resmiKucult(dosya) {
+    const r = await createImageBitmap(dosya), oran = Math.min(1, 1920 / Math.max(r.width, r.height));
+    const c = document.createElement("canvas"); c.width = Math.round(r.width * oran); c.height = Math.round(r.height * oran);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(r, 0, 0, c.width, c.height);
+    return new Promise(coz => c.toBlob(coz, "image/jpeg", 0.85));
+  }
+  async function dosyaGonder(dosya) {
+    if (!dosya) return;
+    let govde = dosya, ad = dosya.name || "dosya";
+    try {
+      if (/^image\/(jpeg|png|webp|bmp|heic|heif)$/i.test(dosya.type)) {
+        bilgi("Fotoğraf hazırlanıyor…");
+        try { govde = await resmiKucult(dosya); ad = ad.replace(/\.[^.]*$/, "") + ".jpg"; } catch (e) { govde = dosya; }
+      }
+      if (govde.size > 100 * 1024 * 1024) return bilgi("Dosya 100 MB'tan büyük.", true);
+      bilgi("Gönderiliyor…");
+      const r = await fetch(API + "/v1/g/gonder?" + new URLSearchParams({ token, tahta, n, ad }), { method: "POST", body: govde });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { const h = new Error(j.hata || "Gönderilemedi."); h.kod = r.status; throw h; }
+      bilgi("✓ Tahtaya gönderildi");
+    } catch (e) { hataYaz(e); }
+  }
+  $("#fCek").onchange = e => { dosyaGonder(e.target.files[0]); e.target.value = ""; };
+  $("#fSec").onchange = e => { dosyaGonder(e.target.files[0]); e.target.value = ""; };
+  $("#bagAc").onclick = () => { const k = $("#bagKutu"); k.style.display = k.style.display === "none" ? "" : "none"; if (k.style.display === "") $("#bagAdres").focus(); };
+  $("#bagGonder").onclick = async () => {
+    let url = $("#bagAdres").value.trim();
+    if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+    try { await api("komut", { token, tahta, n, e: "baglanti", x: { url } }); bilgi("✓ Bağlantı tahtada açılıyor"); $("#bagAdres").value = ""; $("#bagKutu").style.display = "none"; }
+    catch (e) { hataYaz(e); }
+  };
+  let seciliDk = 5;
+  const sureCiz = () => document.querySelectorAll("#sureler button").forEach(b => b.classList.toggle("secili", +b.dataset.dk === seciliDk && !$("#ozelDk").value));
+  document.querySelectorAll("#sureler button").forEach(b => b.onclick = () => { seciliDk = +b.dataset.dk; $("#ozelDk").value = ""; sureCiz(); });
+  $("#ozelDk").oninput = sureCiz; sureCiz();
+  $("#sayBaslat").onclick = async () => {
+    const ozel = $("#ozelDk").value.trim().replace(",", "."), dk = ozel ? parseFloat(ozel) : seciliDk;
+    if (!(dk > 0 && dk <= 240)) return bilgi("Süre 1 ile 240 dakika arasında olmalı.", true);
+    try {
+      await api("komut", { token, tahta, n, e: "sayac", x: { sn: Math.round(dk * 60), tam: document.querySelector("input[name=gor]:checked").value === "1" } });
+      bilgi("✓ Geri sayım başladı"); $("#sayKontrol").style.display = "";
+    } catch (e) { hataYaz(e); }
+  };
+  $("#sayEkle").onclick = async () => { try { await api("komut", { token, tahta, n, e: "sayac-ekle" }); bilgi("✓ 1 dakika eklendi"); } catch (e) { hataYaz(e); } };
+  $("#sayDur").onclick = async () => { try { await api("komut", { token, tahta, n, e: "sayac-dur" }); bilgi("Geri sayım durduruldu"); $("#sayKontrol").style.display = "none"; } catch (e) { hataYaz(e); } };
   $("#kilitle").onclick = async () => {
     try {
       const j = await api("kilitle", { token, tahta, n });
-      if (j.kilitlendi) { $("#simge").textContent = "🔒"; $("#durum").textContent = "Tahta kilitlendi"; $("#kilitle").style.display = "none"; }
+      if (j.kilitlendi) { $("#simge").textContent = "🔒"; $("#durum").textContent = "Tahta kilitlendi"; $("#kilitle").style.display = "none"; $("#araclar").style.display = "none"; }
       else $("#tahtaAd").textContent = "Kilitlenemedi; tahta yanıt vermedi.";
     } catch (e) { $("#tahtaAd").textContent = e.message; }
   };
