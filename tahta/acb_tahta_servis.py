@@ -5,7 +5,7 @@ import subprocess, urllib.request, urllib.parse, urllib.error, http.client
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.5.3"
+SURUM = "0.6.0"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -20,7 +20,8 @@ DINLE_SURE = 25        # merkezi sunucuda uzun bekleme (sn)
 LISANS_N = 28798159565353262150222235002377816259264742656427277776765654137584945336252952377006825642954475114574739061062347649602702108754566001617805151703462974099036738241210370483996927187343171626859378666424276467790263868492366398515502924254979977600499104768478778507851041693755754340923069808937910347194539885829192565790194129057954813558378294507850288949511153919305752758383082648142993211998581291203807149253125711018446436650787645436850512927761170825603709421238313063091612687165108238498744263779941367622365766277225960574763685388975339351865633303581904978949998869814051240646407771484104898253589
 LISANS_E = 65537
 LISANS_EK_SURE = 7     # bitişten sonra tanınan gün
-YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle")
+YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle", "sayac", "sayac-dur")
+ACIK_KAL = VERI + "/acik-kal.json"        # güncelleme sırasında açık olan tahta, yeniden başlayınca açık kalsın diye
 
 
 def gunluk(*a):
@@ -225,6 +226,18 @@ class Servis:
         self.qr_zaman = time.time()
         self.yn = secrets.token_hex(8)           # yönetici komutları için tek kullanımlık sayı
         self.oturum = None                       # tahtayı açan karekodun sayısı
+        self.sayac = None                        # geri sayım: {"id", "bitis", "tam", "kim"}
+        self.m_acil = ""                         # acil durum kodunun özeti (kodun kendisi tahtada tutulmaz)
+        try:
+            # Program güncelleme için yeniden başladıysa ve tahta o sırada açıktıysa dersi bölme: açık kal.
+            with open(ACIK_KAL, encoding="utf-8") as f:
+                ak = json.load(f)
+            os.unlink(ACIK_KAL)
+            if 0 <= time.time() - float(ak.get("z", 0)) < 900:
+                self.kilitli = False
+                self.oturum = ak.get("oturum")
+        except Exception:
+            pass
         self.yanlis = 0
         self.bekle = 0
         self.hata = ""
@@ -264,6 +277,7 @@ class Servis:
                 self.m_lisans = m.get("lisans")
                 if m.get("okul"):
                     self.a["okul"] = m["okul"]
+                self.m_acil = str(m.get("acil") or "")
             except Exception:
                 pass
         else:
@@ -436,12 +450,13 @@ class Servis:
         if a.get("program") != self.program:
             self.program = a.get("program")
             gunluk("Program güncellendi")
+        self.m_acil = str(a.get("acil") or "")
         if a.get("okul") and a["okul"] != self.a.get("okul"):
             self.a["okul"] = str(a["okul"])       # okulun adı sunucuda değişmişse kilit ekranında da değişir
             self.yayinla()
         try:
             with open(VERI + "/merkez.json", "w", encoding="utf-8") as f:
-                json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", "")}, f)
+                json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", ""), "acil": self.m_acil}, f)
         except Exception:
             pass
         for tur in ("kilit", "duvar"):
@@ -472,6 +487,16 @@ class Servis:
             elif e == "kilitle" and self.oturum and n == self.oturum:
                 gunluk("Kilitleyen:", x["kim"])
                 self.kilitle()
+            elif self.oturum and n == self.oturum and not self.kilitli:
+                # Aşağıdakiler yalnızca tahtayı o an açmış olan öğretmenden kabul edilir.
+                if e == "dosya" and x.get("fid"):
+                    gunluk("Dosya gönderen:", x["kim"])
+                    self.indir_kuyruk.put(("dosya", dict(x, ac=True)))
+                elif e == "baglanti" and re.fullmatch(r"https?://[^\s<>\"']{3,2000}", str(x.get("url", ""))):
+                    gunluk("Bağlantı gönderen:", x["kim"])
+                    self.is_ekle({"tur": "baglanti", "url": str(x["url"])})
+                elif e in ("sayac", "sayac-dur", "sayac-ekle"):
+                    self.sayac_komutu(e, x, x["kim"])
             return
         if e in YONETICI_KOMUTLARI:
             if not self.etkin() and e not in ("yenile", "guncelle"):
@@ -568,7 +593,7 @@ class Servis:
                     else:
                         yol = f"{VERI}/gelen/{secrets.token_hex(4)}-{ad}"
                     self.dosya_indir(x["fid"], x["sha"], yol)
-                    self.kuyruk.put((tur + "-hazir", yol, ad))
+                    self.kuyruk.put((tur + "-hazir", yol, ad, bool(x.get("ac"))))
             except Exception as h:
                 gunluk("İndirme hatası:", h)
                 if is_[0] == "guncelle":
@@ -619,6 +644,12 @@ class Servis:
         self.guncelleme_durum("kuruluyor")
         komut = ["systemd-run", "--unit=acb-tahta-guncelle-%d" % int(time.time()), "--collect",
                  "/usr/bin/python3", os.path.join(dizin, "guncelle.py"), v["surum"]]
+        if not self.kilitli:
+            try:
+                with open(ACIK_KAL, "w", encoding="utf-8") as h:
+                    json.dump({"z": time.time(), "oturum": self.oturum}, h)
+            except Exception:
+                pass
         if TEST:
             with open(os.path.join(VERI, "guncelleme-komutu.json"), "w") as h:
                 json.dump(komut, h)
@@ -670,7 +701,7 @@ class Servis:
                 "qr": (f"{self.a['p'].rstrip('/')}/o.html" if self.merkez else self.a["p"]) + f"#t={self.tid}&n={self.qr[0]}",
                 "bekle": max(0, int(self.bekle - time.time())),
                 "gorsel": self.gorsel["kilit"], "duvar": self.gorsel["duvar"],
-                "yayin": self.yayin, "isler": self.isler}
+                "yayin": self.yayin, "isler": self.isler, "sayac": self.sayac}
 
     def yayinla(self):
         veri = (json.dumps(self.durum()) + "\n").encode()
@@ -695,7 +726,25 @@ class Servis:
         gunluk("AÇILDI")
         self.degisti()
 
+    def sayac_komutu(self, e, x, kim=""):
+        if e == "sayac":
+            try:
+                sn = int(x.get("sn", 0))
+            except Exception:
+                sn = 0
+            if not 5 <= sn <= 4 * 3600:
+                return
+            self.sayac = {"id": secrets.token_hex(4), "bitis": time.time() + sn, "tam": bool(x.get("tam", True)), "kim": kim}
+            gunluk("Geri sayım:", sn, "sn", kim or "yönetici")
+        elif e == "sayac-ekle" and self.sayac:
+            self.sayac = dict(self.sayac, id=secrets.token_hex(4), bitis=max(self.sayac["bitis"], time.time()) + 60)
+        elif e == "sayac-dur":
+            self.sayac = None
+        self.yayinla()
+
     def kilitle(self):
+        if self.sayac and self.sayac.get("kim"):
+            self.sayac = None                    # öğretmenin başlattığı sayaç, tahta kilitlenince biter
         self.kilitli = True
         self.oturum = None
         self.hata = ""
@@ -751,6 +800,8 @@ class Servis:
             self.indir_kuyruk.put(("guncelle",))
         elif e == "durdur":
             self.yayin_bitir()
+        elif e in ("sayac", "sayac-dur"):
+            self.sayac_komutu(e, x)
         elif e == "dosya":
             self.indir_kuyruk.put(("dosya", x))
         elif e == "video":
@@ -802,6 +853,11 @@ class Servis:
                 if esit(kod, kod_uret(anahtar, self.tid, n)):
                     self.ac(n)
                     return
+        if self.merkez and not self.ag and self.m_acil and esit(hashlib.sha256(f"{self.tid}:{kod}".encode()).hexdigest(), self.m_acil):
+            # Acil durum kodu: yalnızca sunucuya ulaşılamıyorken geçerlidir (internet ya da sunucu kesikken tahta açılabilsin).
+            gunluk("ACİL DURUM KODUYLA AÇILDI")
+            self.ac(self.qr[0])
+            return
         self.yanlis += 1
         self.hata = "Kod hatalı"
         if self.yanlis >= YANLIS_SINIR:
@@ -868,6 +924,9 @@ class Servis:
 
     def zaman_kontrol(self, simdi):
         """self.son ile simdi arasına düşen ders bitişlerinde kilitler, kapanış saatinde kapatır."""
+        if self.sayac and time.time() > self.sayac["bitis"] + 20:
+            self.sayac = None                    # süre bitti uyarısı 20 sn göründü, sayaç kapanır
+            self.yayinla()
         if simdi < self.son:
             self.son = simdi
         for an, tur in olaylar(self.program, simdi.date()):
@@ -895,7 +954,7 @@ class Servis:
             self.m_lisans = {"l": False, "b": ""}
             try:
                 with open(VERI + "/merkez.json", "w", encoding="utf-8") as f:
-                    json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", "")}, f)
+                    json.dump({"program": self.program, "lisans": self.m_lisans, "okul": self.a.get("okul", ""), "acil": self.m_acil}, f)
             except Exception:
                 pass
             self.degisti()
@@ -923,7 +982,7 @@ class Servis:
                     self.uyan.set()
                 threading.Timer(3 if TEST else 60, yeniden).start()
         elif tur == "dosya-hazir":
-            self.is_ekle({"tur": "dosya", "yol": o[1], "ad": o[2]})
+            self.is_ekle({"tur": "dosya", "yol": o[1], "ad": o[2], "ac": len(o) > 3 and bool(o[3])})
         elif tur == "video-hazir":
             self.yayin_baslat({"tur": "dosya", "yol": o[1]})
         elif tur == "yuklendi":      # okul ağından gelen büyük dosya
@@ -1030,6 +1089,10 @@ class Servis:
                             os.unlink(is_["yol"])
                         except Exception:
                             pass
+        elif "sayac_kapat" in m:
+            if self.sayac and self.sayac["id"] == m["sayac_kapat"]:
+                self.sayac = None
+                self.yayinla()
         elif "yayin_bitti" in m:
             if self.yayin and self.yayin["id"] == m["yayin_bitti"]:
                 self.yayin_bitir()

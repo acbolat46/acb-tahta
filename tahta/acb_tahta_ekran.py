@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ACB Tahta - kilit ekranı ve oturum yardımcısı (oturum açan kullanıcıyla çalışır; sır tutmaz)
 # Görevleri: kilit ekranını göstermek, duvar kâğıdını ayarlamak, gelen dosyayı masaüstüne koymak, video oynatmak.
-import os, re, json, socket, time, shutil, signal, subprocess
+import os, re, json, math, socket, time, shutil, signal, subprocess
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.5.3"
+SURUM = "0.6.0"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -27,6 +27,7 @@ def diskteki_surum():
         return SURUM
 ONBELLEK = os.path.join(os.path.expanduser("~"), ".cache", "acb-tahta")
 VIDEO_UZANTI = (".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".mpg", ".mpeg")
+RESIM_UZANTI = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
 
 CSS = b"""
 #kok { background-color: #10202e; }
@@ -38,6 +39,12 @@ CSS = b"""
 #tahta { color: #9fb8cc; }
 #tarih { color: #9fb8cc; }
 #aciklama { color: #d6e2ec; }
+#goster { background-color: #000000; }
+#sayac { background-color: #10202e; }
+#sayacbitti { background-color: #b3261e; }
+#sayacyazi { color: #ffffff; font-weight: bold; }
+button.kapat { background-image: none; background-color: rgba(30, 58, 82, 0.92); color: #ffffff;
+               border: 1px solid #315a7c; border-radius: 12px; font-weight: bold; padding: 10px 22px; }
 #girilen { color: #ffffff; font-weight: bold; letter-spacing: 12px; }
 #hata { color: #ff8a80; }
 #ag { color: #7f97aa; }
@@ -178,6 +185,13 @@ class Ekran:
         self.oynatici = None
         self.izlenebilir = False
         self.yayin_basladi = 0
+        self.goster_pencere = None   # öğretmenin telefondan gönderdiği görselin tam ekran penceresi
+        self.goster_alan = None
+        self.goster_pb = None
+        self.sayac_pencere = None    # geri sayım penceresi
+        self.sayac_etiket = None
+        self.sayac_bicim = None      # (id, tam ekran mı)
+        self.sayac_caldi = None      # süre bitti sesi hangi sayaç için çalındı
         os.makedirs(ONBELLEK, exist_ok=True)
         try:
             with open(os.path.join(ONBELLEK, "duvar")) as f:
@@ -432,9 +446,23 @@ class Ekran:
                 try:
                     hedef = os.path.join(masaustu(), "ACB Gelenler")
                     os.makedirs(hedef, exist_ok=True)
-                    shutil.copy(is_["yol"], os.path.join(hedef, os.path.basename(is_.get("ad") or "dosya")))
+                    kopya = os.path.join(hedef, os.path.basename(is_.get("ad") or "dosya"))
+                    shutil.copy(is_["yol"], kopya)
+                    if is_.get("ac"):            # öğretmen telefonundan gönderdi: hemen göster
+                        if kopya.lower().endswith(RESIM_UZANTI):
+                            self.resim_goster(kopya)
+                        else:
+                            subprocess.Popen(["xdg-open", kopya], start_new_session=True,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 except Exception as h:
                     print("dosya kopyalanamadı:", h, flush=True)
+            elif is_.get("tur") == "baglanti":
+                try:
+                    if re.match(r"https?://", str(is_.get("url", ""))):
+                        subprocess.Popen(["xdg-open", is_["url"]], start_new_session=True,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except Exception as h:
+                    print("bağlantı açılamadı:", h, flush=True)
             self.gonder({"bitti": is_.get("id")})
 
         # video yayını
@@ -446,6 +474,9 @@ class Ekran:
             if y:
                 self.oynatici_baslat(dict(y, p=d.get("p", "")))
 
+        self.sayac_guncelle()
+        if d.get("k", True):
+            self.resim_kapat()               # tahta kilitlenince gönderilen görsel ekranda kalmaz
         if d.get("k", True) and not y:
             self.kilitle_goster()
         else:
@@ -456,6 +487,138 @@ class Ekran:
                 self.yerlesim()
             self.klavye_birak()
             self.pencere.hide()
+
+    # ---------- telefondan gönderilen görsel ----------
+    def resim_goster(self, yol):
+        try:
+            self.goster_pb = GdkPixbuf.Pixbuf.new_from_file(yol)
+        except Exception as h:
+            print("görsel açılamadı:", h, flush=True)
+            subprocess.Popen(["xdg-open", yol], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        if self.goster_pencere is None:
+            w = Gtk.Window(title="ACB Tahta - Görsel")
+            w.set_name("goster")
+            w.set_decorated(False)
+            katman = Gtk.Overlay()
+            alan = Gtk.DrawingArea()
+            alan.connect("draw", self.goster_ciz)
+            katman.add(alan)
+            kapat = Gtk.Button(label="✕  Kapat")
+            kapat.get_style_context().add_class("kapat")
+            kapat.modify_font(font(20 * self.b))
+            kapat.set_halign(Gtk.Align.END)
+            kapat.set_valign(Gtk.Align.START)
+            kapat.set_margin_top(int(20 * self.b))
+            kapat.set_margin_end(int(20 * self.b))
+            kapat.connect("clicked", lambda *a: self.resim_kapat())
+            katman.add_overlay(kapat)
+            w.add(katman)
+            w.connect("delete-event", lambda *a: (self.resim_kapat(), True)[1])
+            self.goster_pencere, self.goster_alan = w, alan
+        self.goster_pencere.show_all()
+        self.goster_pencere.fullscreen()
+        self.goster_pencere.present()
+        self.goster_alan.queue_draw()
+
+    def goster_ciz(self, alan, cr):
+        gen, yuk = alan.get_allocated_width(), alan.get_allocated_height()
+        cr.set_source_rgb(0, 0, 0)
+        cr.paint()
+        p = self.goster_pb
+        if p is None:
+            return False
+        oran = min(gen / float(p.get_width()), yuk / float(p.get_height()))
+        cr.save()
+        cr.translate((gen - p.get_width() * oran) / 2.0, (yuk - p.get_height() * oran) / 2.0)
+        cr.scale(oran, oran)
+        Gdk.cairo_set_source_pixbuf(cr, p, 0, 0)
+        cr.paint()
+        cr.restore()
+        return False
+
+    def resim_kapat(self):
+        if self.goster_pencere is not None:
+            self.goster_pencere.hide()
+        self.goster_pb = None
+
+    # ---------- geri sayım ----------
+    @staticmethod
+    def sayac_yazisi(kalan):
+        kalan = max(0, int(kalan))
+        if kalan >= 3600:
+            return "%d:%02d:%02d" % (kalan // 3600, kalan % 3600 // 60, kalan % 60)
+        return "%d:%02d" % (kalan // 60, kalan % 60)
+
+    def sayac_kalan(self):
+        s = self.durum.get("sayac")
+        return None if not s else int(math.ceil(s["bitis"] - time.time()))
+
+    def sayac_pencere_kur(self, s):
+        if self.sayac_pencere is not None:
+            self.sayac_pencere.destroy()
+        tam = bool(s.get("tam", True))
+        w = Gtk.Window(title="ACB Tahta - Geri sayım")
+        w.set_name("sayac")
+        w.set_decorated(False)
+        w.set_keep_above(True)
+        w.set_skip_taskbar_hint(True)
+        kutu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(10 * self.b))
+        etiket = Gtk.Label(label="")
+        etiket.set_name("sayacyazi")
+        etiket.modify_font(font((260 if tam else 64) * self.b))
+        kapat = Gtk.Button(label="✕  Kapat" if tam else "✕")
+        kapat.get_style_context().add_class("kapat")
+        kapat.modify_font(font((20 if tam else 14) * self.b))
+        kapat.set_halign(Gtk.Align.END)
+        kapat.connect("clicked", lambda *a: self.gonder({"sayac_kapat": s.get("id")}))
+        kenar = int((20 if tam else 8) * self.b)
+        for kenarlik in (kutu.set_margin_top, kutu.set_margin_bottom, kutu.set_margin_start, kutu.set_margin_end):
+            kenarlik(kenar)
+        kutu.pack_start(kapat, False, False, 0)
+        kutu.pack_start(etiket, True, True, 0)
+        w.add(kutu)
+        w.connect("delete-event", lambda *a: True)
+        w.show_all()
+        if tam:
+            w.fullscreen()
+        else:
+            gen = int(400 * self.b)
+            w.resize(gen, int(170 * self.b))
+            w.move(self.gen - gen - int(24 * self.b), int(24 * self.b))
+        self.sayac_pencere, self.sayac_etiket, self.sayac_bicim = w, etiket, (s.get("id"), tam)
+
+    def sayac_ses(self):
+        for komut in (["canberra-gtk-play", "-i", "complete"],
+                      ["paplay", "/usr/share/sounds/freedesktop/stereo/complete.oga"]):
+            try:
+                subprocess.Popen(komut, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except Exception:
+                continue
+
+    def sayac_guncelle(self):
+        """Geri sayım: tahta açıkken ayrı pencerede (tam ekran ya da köşede), kilitliyken üst şeritte gösterilir."""
+        s = self.durum.get("sayac")
+        kalan = self.sayac_kalan()
+        if not s or self.durum.get("k", True):
+            if self.sayac_pencere is not None:
+                self.sayac_pencere.destroy()
+                self.sayac_pencere = self.sayac_etiket = self.sayac_bicim = None
+            return
+        if self.sayac_bicim != (s.get("id"), bool(s.get("tam", True))):
+            self.sayac_pencere_kur(s)
+        bitti = kalan <= 0
+        self.sayac_pencere.set_name("sayacbitti" if bitti else "sayac")
+        if bitti:
+            self.sayac_etiket.modify_font(font((150 if s.get("tam", True) else 40) * self.b))
+            self.sayac_etiket.set_text("SÜRE BİTTİ")
+            if self.sayac_caldi != s.get("id"):
+                self.sayac_caldi = s.get("id")
+                self.sayac_ses()
+                GLib.timeout_add(1500, lambda: (self.sayac_ses(), False)[1])
+        else:
+            self.sayac_etiket.set_text(self.sayac_yazisi(kalan))
 
     def yerlesim(self):
         """Görsel varsa karekod köşeye küçülür; yoksa ortada büyük durur."""
@@ -597,7 +760,12 @@ class Ekran:
 
     def saniye(self):
         self.e_saat.set_text(time.strftime("%H:%M"))
-        self.e_tarih.set_text(tarih_yazisi())
+        kalan = self.sayac_kalan()
+        if kalan is not None and self.durum.get("k", True):
+            self.e_tarih.set_text("Kalan süre  " + self.sayac_yazisi(kalan) if kalan > 0 else "SÜRE BİTTİ")
+        else:
+            self.e_tarih.set_text(tarih_yazisi())
+        self.sayac_guncelle()
         if self.sok is None:
             self.baglan()
         if self.oynatici is not None and self.izlenebilir and self.oynatici.poll() is not None:
