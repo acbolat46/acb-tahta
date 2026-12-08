@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.7.0"
+SURUM = "0.7.1"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -48,6 +48,13 @@ CSS = b"""
 #sayac { background-color: #10202e; }
 #sayacbitti { background-color: #b3261e; }
 #sayacyazi { color: #ffffff; font-weight: bold; }
+#sayackose { background-color: transparent; }
+#sayackutu { background-color: rgba(16, 32, 46, 0.90); border-radius: 26px; border: 2px solid rgba(255, 255, 255, 0.28); padding: 4px 10px 4px 22px; }
+#sayackutu.son { border-color: #ffd166; }
+#sayackutu.son #sayacyazi { color: #ffd166; }
+#sayackutu.bitti { background-color: rgba(179, 38, 30, 0.96); border-color: rgba(255, 255, 255, 0.6); }
+#sayackutu.bitti #sayacyazi { color: #ffffff; }
+button.carpi { background-image: none; background-color: transparent; border: none; box-shadow: none; color: #9fb8cc; padding: 2px 8px; }
 button.kapat { background-image: none; background-color: rgba(30, 58, 82, 0.92); color: #ffffff;
                border: 1px solid #315a7c; border-radius: 12px; font-weight: bold; padding: 10px 22px; }
 #girilen { color: #ffffff; font-weight: bold; letter-spacing: 12px; }
@@ -196,6 +203,7 @@ class Ekran:
         self.sayac_pencere = None    # geri sayım penceresi
         self.sayac_etiket = None
         self.sayac_bicim = None      # (id, tam ekran mı)
+        self.sayac_kutu = None       # köşe görünümündeki yuvarlak kutu
         self.sayac_caldi = None      # süre bitti sesi hangi sayaç için çalındı
         self.kareler = []            # kilit ekranında dönen görseller: [{"yol", "s"}]
         self.kare_no = 0
@@ -690,34 +698,58 @@ class Ekran:
         if self.sayac_pencere is not None:
             self.sayac_pencere.destroy()
         tam = bool(s.get("tam", True))
+        b = self.b
         w = Gtk.Window(title="ACB Tahta - Geri sayım")
-        w.set_name("sayac")
         w.set_decorated(False)
         w.set_keep_above(True)
         w.set_skip_taskbar_hint(True)
-        kutu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(10 * self.b))
         etiket = Gtk.Label(label="")
         etiket.set_name("sayacyazi")
-        etiket.modify_font(font((260 if tam else 64) * self.b))
         kapat = Gtk.Button(label="✕  Kapat" if tam else "✕")
-        kapat.get_style_context().add_class("kapat")
-        kapat.modify_font(font((20 if tam else 14) * self.b))
-        kapat.set_halign(Gtk.Align.END)
         kapat.connect("clicked", lambda *a: self.gonder({"sayac_kapat": s.get("id")}))
-        kenar = int((20 if tam else 8) * self.b)
-        for kenarlik in (kutu.set_margin_top, kutu.set_margin_bottom, kutu.set_margin_start, kutu.set_margin_end):
-            kenarlik(kenar)
-        kutu.pack_start(kapat, False, False, 0)
-        kutu.pack_start(etiket, True, True, 0)
+        self.sayac_kutu = None
+        if tam:
+            w.set_name("sayac")
+            etiket.modify_font(font(260 * b))
+            kapat.get_style_context().add_class("kapat")
+            kapat.modify_font(font(20 * b))
+            kapat.set_halign(Gtk.Align.END)
+            kutu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(10 * b))
+            for kenarlik in (kutu.set_margin_top, kutu.set_margin_bottom, kutu.set_margin_start, kutu.set_margin_end):
+                kenarlik(int(20 * b))
+            kutu.pack_start(kapat, False, False, 0)
+            kutu.pack_start(etiket, True, True, 0)
+        else:
+            # Köşe görünümü: küçük, kenarları yuvarlak, yarı saydam bir hap; dersin üstünü olabildiğince az kapatır.
+            w.set_name("sayac")                      # saydamlık desteklenmiyorsa düz koyu zemin
+            w.set_accept_focus(False)
+            try:
+                ekran = w.get_screen()
+                gorsel = ekran.get_rgba_visual()
+                if gorsel is not None and ekran.is_composited():
+                    w.set_visual(gorsel)
+                    w.set_app_paintable(True)
+                    w.set_name("sayackose")              # saydam pencere: yalnızca yuvarlak kutu görünür
+            except Exception:
+                pass
+            etiket.modify_font(font(40 * b))
+            kapat.get_style_context().add_class("carpi")
+            kapat.modify_font(font(15 * b))
+            kapat.set_valign(Gtk.Align.CENTER)
+            kutu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(8 * b))
+            kutu.set_name("sayackutu")
+            kutu.pack_start(etiket, True, True, 0)
+            kutu.pack_start(kapat, False, False, 0)
+            self.sayac_kutu = kutu
+            w.set_gravity(Gdk.Gravity.NORTH_EAST)      # konum sağ üst köşeye göre verilir; yazı uzasa da köşede kalır
         w.add(kutu)
         w.connect("delete-event", lambda *a: True)
         w.show_all()
         if tam:
             w.fullscreen()
         else:
-            gen = int(400 * self.b)
-            w.resize(gen, int(170 * self.b))
-            w.move(self.gen - gen - int(24 * self.b), int(24 * self.b))
+            w.resize(1, 1)
+            w.move(self.gen - int(22 * b), int(22 * b))
         self.sayac_pencere, self.sayac_etiket, self.sayac_bicim = w, etiket, (s.get("id"), tam)
 
     def sayac_ses(self):
@@ -741,9 +773,14 @@ class Ekran:
         if self.sayac_bicim != (s.get("id"), bool(s.get("tam", True))):
             self.sayac_pencere_kur(s)
         bitti = kalan <= 0
-        self.sayac_pencere.set_name("sayacbitti" if bitti else "sayac")
+        if self.sayac_kutu is not None:              # köşe görünümü: son 10 saniyede sarı, bitince kırmızı
+            stil = self.sayac_kutu.get_style_context()
+            for sinif, kosul in (("bitti", bitti), ("son", (not bitti) and kalan <= 10)):
+                (stil.add_class if kosul else stil.remove_class)(sinif)
+        else:
+            self.sayac_pencere.set_name("sayacbitti" if bitti else "sayac")
         if bitti:
-            self.sayac_etiket.modify_font(font((150 if s.get("tam", True) else 40) * self.b))
+            self.sayac_etiket.modify_font(font((150 if s.get("tam", True) else 26) * self.b))
             self.sayac_etiket.set_text("SÜRE BİTTİ")
             if self.sayac_caldi != s.get("id"):
                 self.sayac_caldi = s.get("id")
