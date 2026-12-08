@@ -212,7 +212,7 @@ async function panelGoster() {
   $("#digerDugme").onclick = () => { digerAcik = !digerAcik; digerAc(digerAcik); };
   $("#hepSec").onclick = () => { tahtalar.forEach(t => secili.add(t.id)); listeCiz(); };
   $("#secimSil").onclick = () => { secili.clear(); listeCiz(); };
-  $("#guncelDugme").onclick = () => komut("guncelle", undefined, eskiTahtalar().map(t => t.id));
+  $("#guncelDugme").onclick = () => { const h = guncellenecekler().map(t => t.id); if (h.length) komut("guncelle", undefined, h); };
   $("#ogrEkle").onclick = ogretmenKarekodu;
   $("#ogrBaglanti").onclick = ogretmenBaglantisi;
   $("#videoAdresOynat").onclick = () => { const u = $("#videoAdres").value.trim(); if (!/^https?:\/\/\S+$/.test(u)) return bildir("Adres http:// ya da https:// ile başlamalı"); komut("video", { url: u }); };
@@ -258,6 +258,8 @@ function surumKarsilastir(a, b) {
   return 0;
 }
 const eskiTahtalar = () => !siteSurumu ? [] : tahtalar.filter(t => surumKarsilastir(siteSurumu, t.v) > 0);
+/* Güncelleme: tahta seçiliyse yalnızca seçili (ve açık) eski tahtalar, seçim yoksa açık eski tahtaların hepsi. */
+const guncellenecekler = () => eskiTahtalar().filter(t => t.acik && (!secili.size || secili.has(t.id)));
 
 async function yenile() {
   try { const j = await api("durum"); okul = j.okul; tahtalar = j.tahtalar; } catch (e) { return; }
@@ -277,7 +279,10 @@ function listeCiz() {
   if (eski.length) {
     $("#guncelBaslik").textContent = `Yeni sürüm hazır: ${siteSurumu}`;
     $("#guncelYazi").textContent = `${eski.length} tahta eski sürümde` + (eskiAcik.length < eski.length ? `; ${eski.length - eskiAcik.length} tanesi şu an kapalı.` : ".") + " Güncelleme 1–2 dakika sürer.";
-    $("#guncelDugme").disabled = !eskiAcik.length; $("#guncelDugme").textContent = eskiAcik.length ? `${eskiAcik.length} tahtayı güncelle` : "Açık tahta yok";
+    const g = guncellenecekler().length;
+    $("#guncelDugme").disabled = !g;
+    $("#guncelDugme").textContent = g ? (secili.size ? `Seçili ${g} tahtayı güncelle` : `${g} tahtayı güncelle`) : (secili.size && eskiAcik.length ? "Seçili tahtalar güncel ya da kapalı" : "Açık tahta yok");
+    $("#guncelYazi").textContent += secili.size ? "" : " Tek bir tahtada denemek için önce o tahtaya dokunup seçin.";
   }
   if (!tahtalar.length) { liste.innerHTML = `<div class="not">Henüz tahta yok. “Diğer işlemler” altından kurulum paketini indirip tahtalara kurun.</div>`; return; }
   liste.innerHTML = tahtalar.map(t => {
