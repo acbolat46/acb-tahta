@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.7.1"
+SURUM = "0.8.0"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -211,6 +211,7 @@ class Ekran:
         self.duyuru_pencere = None   # tahta açıkken duyuru penceresi
         self.duyuru_no = None
         self.duyuru_ses_zaman = 0
+        self.sistem_pencere = None   # sistem güncellemesi sürerken açık tahtadaki küçük uyarı
         os.makedirs(ONBELLEK, exist_ok=True)
         try:
             with open(os.path.join(ONBELLEK, "duvar")) as f:
@@ -511,7 +512,8 @@ class Ekran:
 
         self.sayac_guncelle()
         self.duyuru_guncelle()
-        self.e_ders.set_text(self.ders_yazisi(d.get("ders")))
+        self.sistem_guncelle_goster()
+        self.e_ders.set_text(self.ust_serit_yazisi())
         if d.get("k", True):
             self.resim_kapat()               # tahta kilitlenince gönderilen görsel ekranda kalmaz
         if d.get("k", True) and not y:
@@ -554,6 +556,50 @@ class Ekran:
             return ""
         dk = int(math.ceil(kalan / 60.0))
         return ("Dersin bitmesine %d dk" if ders.get("t") == "biter" else "Dersin başlamasına %d dk") % dk
+
+    # ---------- sistem güncellemesi uyarısı ----------
+    def sistem_guncelle_goster(self):
+        """Pardus güncellemesi kurulurken tahta kapatılmamalı: kilitliyken üst şeritte, açıkken sol üstte küçük bir uyarı durur."""
+        suruyor = bool(self.durum.get("sistem"))
+        if suruyor and not self.durum.get("k", True):
+            if self.sistem_pencere is None:
+                b = self.b
+                w = Gtk.Window(title="ACB Tahta - Sistem güncellemesi")
+                w.set_decorated(False)
+                w.set_keep_above(True)
+                w.set_skip_taskbar_hint(True)
+                w.set_accept_focus(False)
+                w.set_name("sayac")
+                try:
+                    ekran = w.get_screen()
+                    gorsel = ekran.get_rgba_visual()
+                    if gorsel is not None and ekran.is_composited():
+                        w.set_visual(gorsel)
+                        w.set_app_paintable(True)
+                        w.set_name("sayackose")
+                except Exception:
+                    pass
+                kutu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                kutu.set_name("sayackutu")
+                yazi = Gtk.Label(label="Sistem güncelleniyor · tahtayı kapatmayın")
+                yazi.set_name("sayacyazi")
+                yazi.modify_font(font(15 * b))
+                kutu.pack_start(yazi, True, True, int(6 * b))
+                w.add(kutu)
+                w.connect("delete-event", lambda *a: True)
+                w.show_all()
+                w.resize(1, 1)
+                w.move(int(22 * b), int(22 * b))
+                self.sistem_pencere = w
+        elif self.sistem_pencere is not None:
+            self.sistem_pencere.destroy()
+            self.sistem_pencere = None
+        return suruyor
+
+    def ust_serit_yazisi(self):
+        if self.durum.get("sistem"):
+            return "Sistem güncelleniyor — tahtayı kapatmayın"
+        return self.ders_yazisi(self.durum.get("ders"))
 
     # ---------- duyuru ve acil durum ----------
     def ses(self, ad):
@@ -937,7 +983,7 @@ class Ekran:
         self.sayac_guncelle()
         self.duyuru_guncelle()
         self.kare_ilerlet()
-        self.e_ders.set_text(self.ders_yazisi(self.durum.get("ders")))
+        self.e_ders.set_text(self.ust_serit_yazisi())
         if self.sok is None:
             self.baglan()
         if self.oynatici is not None and self.izlenebilir and self.oynatici.poll() is not None:

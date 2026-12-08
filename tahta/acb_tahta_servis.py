@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # ACB Tahta - tahta servisi (root olarak çalışır; sırları tutar, ağı dinler, kilide karar verir)
 import os, sys, json, time, hmac, hashlib, secrets, socket, selectors, threading, queue, base64, re
-import subprocess, urllib.request, urllib.parse, urllib.error, http.client
+import subprocess, shlex, urllib.request, urllib.parse, urllib.error, http.client
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.7.1"
+SURUM = "0.8.0"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -20,7 +20,10 @@ DINLE_SURE = 25        # merkezi sunucuda uzun bekleme (sn)
 LISANS_N = 28798159565353262150222235002377816259264742656427277776765654137584945336252952377006825642954475114574739061062347649602702108754566001617805151703462974099036738241210370483996927187343171626859378666424276467790263868492366398515502924254979977600499104768478778507851041693755754340923069808937910347194539885829192565790194129057954813558378294507850288949511153919305752758383082648142993211998581291203807149253125711018446436650787645436850512927761170825603709421238313063091612687165108238498744263779941367622365766277225960574763685388975339351865633303581904978949998869814051240646407771484104898253589
 LISANS_E = 65537
 LISANS_EK_SURE = 7     # bitişten sonra tanınan gün
-YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle", "sayac", "sayac-dur", "duyuru", "duyuru-kapat")
+YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle", "sayac", "sayac-dur", "duyuru", "duyuru-kapat",
+                      "sistem-denetle", "sistem-guncelle")
+APT_SECENEK = ["-o", "DPkg::Lock::Timeout=900", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+SISTEM_GUNLUK = VERI + "/sistem-guncelleme.log"
 ACIK_KAL = VERI + "/acik-kal.json"        # güncelleme sırasında açık olan tahta, yeniden başlayınca açık kalsın diye
 
 
@@ -248,6 +251,10 @@ class Servis:
         self.pano_istenen = []                   # sunucunun istediği görsellerin özetleri, sırayla
         self.pano = []                           # indirilmiş olanlar: [{"yol", "s"}]
         self.son_ders = None
+        self.sg_sayi = None                      # bekleyen Pardus güncellemesi sayısı (None: henüz bakılmadı)
+        self.sg_durum = ""                       # "", "denetleniyor", "indiriliyor", "kuruluyor", "bitti…", "hata…"
+        self.sg_kuyruk = queue.Queue()
+        self.sg_son_denetim = 0
         self.m_acil = ""                         # acil durum kodunun özeti (kodun kendisi tahtada tutulmaz)
         try:
             # Program güncelleme için yeniden başladıysa ve tahta o sırada açıktıysa dersi bölme: açık kal.
@@ -378,7 +385,7 @@ class Servis:
         j = self.m_istek("/v1/t/dinle", {
             "id": self.tid, "anahtar": self.a["anahtar"], "son": son, "ayar": ayar_no, "bekle": bekle,
             "durum": {"k": self.kilitli and self.etkin(), "y": bool(self.yayin), "v": SURUM,
-                      "g": self.guncelleme, "ip": yerel_ip()}}, bekle + 15)
+                      "g": self.guncelleme, "ip": yerel_ip(), "sg": self.sg_sayi, "sd": self.sg_durum}}, bekle + 15)
         with self.m_kilit:
             if self.m_ilk:
                 # Tahta yeni açıldı: sunucuda bekleyen ESKİ komutlar (ör. dünkü "kapat") uygulanmaz.
@@ -765,7 +772,7 @@ class Servis:
                 "bekle": max(0, int(self.bekle - time.time())),
                 "gorsel": self.gorsel["kilit"], "duvar": self.gorsel["duvar"],
                 "yayin": self.yayin, "isler": self.isler, "sayac": self.sayac, "duyuru": self.duyuru,
-                "pano": {"sn": self.pano_sn, "liste": self.pano}, "ders": self.son_ders}
+                "pano": {"sn": self.pano_sn, "liste": self.pano}, "ders": self.son_ders, "sistem": self.sg_suruyor()}
 
     def yayinla(self):
         veri = (json.dumps(self.durum()) + "\n").encode()
@@ -817,14 +824,106 @@ class Servis:
         gunluk("KİLİTLENDİ")
         self.degisti()
 
+    # ---------- Pardus sistem güncellemeleri ----------
+    def sg_suruyor(self):
+        return self.sg_durum in ("indiriliyor", "kuruluyor")
+
+    def sg_bildir(self, durum):
+        self.sg_durum = durum
+        gunluk("Sistem güncellemesi:", durum)
+        self.durum_gonder = True
+        self.uyan.set()
+        self.kuyruk.put(("yayinla",))
+
+    def sg_calistir(self, komut, sure):
+        """Paket komutunu çalıştırır; çıktısı günlük dosyasına eklenir. (kod, son satırlar) döner.
+
+        Gerçek tahtada komut ayrı bir systemd biriminde koşar: bu servis yeniden başlasa bile paket kurulumu yarıda kalmaz."""
+        kabuk = "export DEBIAN_FRONTEND=noninteractive LC_ALL=C; { " + komut + "; } >> " + shlex.quote(SISTEM_GUNLUK) + " 2>&1"
+        tam = ["/bin/sh", "-c", kabuk] if TEST else ["systemd-run", "--quiet", "--collect", "--wait", "--unit=acb-sistem-guncelle", "/bin/sh", "-c", kabuk]
+        try:
+            kod = subprocess.run(tam, timeout=sure, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        except subprocess.TimeoutExpired:
+            kod = 124
+        except Exception:
+            kod = 127
+        try:
+            with open(SISTEM_GUNLUK, encoding="utf-8", errors="replace") as f:
+                son = [l.strip() for l in f.read().splitlines() if l.strip()][-3:]
+        except Exception:
+            son = []
+        return kod, son
+
+    def sg_say(self):
+        """Bekleyen güncelleme sayısı: paket listesini yeniler, kurulacakları sayar (hiçbir şey kurmaz)."""
+        apt = " ".join(["apt-get"] + APT_SECENEK)
+        self.sg_calistir(f"echo '== {time.strftime('%F %T')} liste yenileniyor'; {apt} update", 900)
+        try:
+            r = subprocess.run(["apt-get", "-s", "upgrade", "--with-new-pkgs"], capture_output=True, text=True, timeout=300,
+                               env=dict(os.environ, LC_ALL="C"))
+            self.sg_sayi = sum(1 for l in r.stdout.splitlines() if l.startswith("Inst ")) if r.returncode == 0 else None
+        except Exception:
+            self.sg_sayi = None
+        self.sg_son_denetim = time.time()
+        return self.sg_sayi
+
+    def sg_isci(self):
+        """Sistem güncelleme işlerini sırayla yürütür. Tahta açıldıktan 10 dakika sonra ve sonra günde bir kez kendiliğinden denetler."""
+        ilk = time.time() + (5 if TEST else 600)
+        while True:
+            try:
+                is_ = self.sg_kuyruk.get(timeout=30)
+            except queue.Empty:
+                is_ = None
+                if not TEST and time.time() > ilk and time.time() - self.sg_son_denetim > 86400 and not paket_isi_var():
+                    is_ = ("denetle", "")
+            if not is_:
+                continue
+            try:
+                if is_[0] == "denetle":
+                    onceki = self.sg_durum
+                    self.sg_bildir("denetleniyor")
+                    n = self.sg_say()
+                    if n is None:
+                        self.sg_bildir("hata: güncelleme listesi alınamadı")
+                    else:
+                        self.sg_bildir(onceki if onceki.startswith("bitti, yeniden") else "")
+                    continue
+                sonra = is_[1]
+                try:
+                    open(SISTEM_GUNLUK, "w").close()
+                except Exception:
+                    pass
+                if not TEST:
+                    time.sleep(secrets.randbelow(90))        # tahtalar aynı anda indirip okul internetini boğmasın
+                apt = " ".join(["apt-get", "-y"] + APT_SECENEK)
+                self.sg_bildir("indiriliyor")
+                self.sg_calistir(f"echo '== {time.strftime('%F %T')} başladı'; apt-get {' '.join(APT_SECENEK)} update", 900)
+                kod, son = self.sg_calistir(f"{apt} -d upgrade --with-new-pkgs", 3600)      # yalnızca indirir; yarıda kesilmesi zararsızdır
+                if kod != 0:
+                    self.sg_bildir("hata: indirilemedi" + (" (" + son[-1][:80] + ")" if son else ""))
+                    continue
+                self.sg_bildir("kuruluyor")
+                kod, son = self.sg_calistir(f"dpkg --configure -a; {apt} upgrade --with-new-pkgs && {apt} -f install", 5400)
+                self.sg_say()
+                if kod != 0:
+                    self.sg_bildir("hata: kurulum tamamlanamadı" + (" (" + son[-1][:80] + ")" if son else ""))
+                    continue
+                yeniden = os.path.exists("/var/run/reboot-required") and not TEST
+                self.sg_bildir("bitti, yeniden başlatılmalı" if yeniden and not sonra else "bitti")
+                if sonra in ("kapat", "yeniden"):
+                    self.kuyruk.put(("guc", sonra))
+            except Exception as h:
+                self.sg_bildir("hata: " + str(h)[:80])
+
     def guc(self, eylem):
         gunluk("GÜÇ:", eylem)
         if TEST:
             return
         def yap():
-            # Sistem güncellemesi sürüyorsa bitmesini bekle (en çok 20 dk); yarıda kapatmak tahtayı bozabilir.
-            bitis = time.time() + 1200
-            while paket_isi_var() and time.time() < bitis:
+            # Sistem güncellemesi sürüyorsa bitmesini bekle (en çok 2 saat); yarıda kapatmak tahtayı bozabilir.
+            bitis = time.time() + 7200
+            while (paket_isi_var() or self.sg_suruyor()) and time.time() < bitis:
                 time.sleep(10)
             subprocess.Popen(["systemctl", "poweroff" if eylem == "kapat" else "reboot"])
         threading.Thread(target=yap, daemon=True).start()
@@ -861,7 +960,17 @@ class Servis:
             self.durum_gonder = True
             self.uyan.set()
         elif e == "guncelle":
-            self.indir_kuyruk.put(("guncelle",))
+            if self.sg_suruyor():
+                gunluk("Program güncellemesi ertelendi: sistem güncellemesi sürüyor")
+            else:
+                self.indir_kuyruk.put(("guncelle",))
+        elif e == "sistem-denetle":
+            if not self.sg_suruyor() and self.sg_durum != "denetleniyor":
+                self.sg_kuyruk.put(("denetle", ""))
+        elif e == "sistem-guncelle":
+            if not self.sg_suruyor():
+                sonra = str(x.get("sonra", ""))
+                self.sg_kuyruk.put(("guncelle", sonra if sonra in ("kapat", "yeniden") else ""))
         elif e == "durdur":
             self.yayin_bitir()
         elif e in ("sayac", "sayac-dur"):
@@ -1039,6 +1148,8 @@ class Servis:
             self.gorsel_al(o[1])
         elif tur == "yayinla":
             self.yayinla()
+        elif tur == "guc":
+            self.guc(o[1])
         elif tur == "gorsel-hazir":
             _, hedef, sha, yol = o
             self.indiriliyor.discard((hedef, sha))
@@ -1191,7 +1302,7 @@ class Servis:
         self.sel = selectors.DefaultSelector()
         self.sel.register(sunucu, selectors.EVENT_READ)
         agi_dinleyenler = (self.m_dinle, self.m_bildir) if self.merkez else (self.akis, self.periyodik)
-        for hedef in agi_dinleyenler + (self.isci, self.yukleme_sunucusu):
+        for hedef in agi_dinleyenler + (self.isci, self.yukleme_sunucusu, self.sg_isci):
             threading.Thread(target=hedef, daemon=True).start()
         gunluk(f"ACB Tahta servisi {SURUM} başladı: {self.a['ad']} ({self.tid})", "- merkezi sunucu" if self.merkez else "- Firebase")
         son_saniye = 0
