@@ -1,0 +1,15 @@
+name: ACB Tahta izleme
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+jobs:
+  kontrol:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sunucu, site ve güncelleme dosyaları yanıt veriyor mu
+        run: |
+          set -e
+          curl -fsS --max-time 20 --retry 2 --retry-delay 15 https://api.acbtahta.com/v1/saglik | grep -q '"tamam"'
+          curl -fsS --max-time 20 --retry 2 --retry-delay 15 https://acbtahta.com/tahta/liste.json | grep -q '"surum"'
+          curl -fsS --max-time 20 --retry 2 --retry-delay 15 -o /dev/null https://acbtahta.com/panel.html
