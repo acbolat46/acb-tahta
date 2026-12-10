@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # ACB Tahta - tahta servisi (root olarak çalışır; sırları tutar, ağı dinler, kilide karar verir)
 import os, sys, json, time, hmac, hashlib, secrets, socket, selectors, threading, queue, base64, re
-import subprocess, shlex, urllib.request, urllib.parse, urllib.error, http.client
+import subprocess, shlex, shutil, stat, struct, pwd, urllib.request, urllib.parse, urllib.error, http.client
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.8.1"
+SURUM = "0.9.0"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -21,7 +21,11 @@ LISANS_N = 287981595653532621502222350023778162592647426564272777767656541375849
 LISANS_E = 65537
 LISANS_EK_SURE = 7     # bitişten sonra tanınan gün
 YONETICI_KOMUTLARI = ("kilitle", "ac", "kapat", "yeniden", "dosya", "video", "durdur", "yenile", "guncelle", "sayac", "sayac-dur", "duyuru", "duyuru-kapat",
-                      "sistem-denetle", "sistem-guncelle")
+                      "sistem-denetle", "sistem-guncelle", "klasorler", "dagit-sun", "dagit-al", "dagit-iptal")
+AKTARIM_KAYIT = VERI + "/aktarim.json"    # süren klasör aktarımı: program yeniden başlarsa kaldığı yerden sürsün
+DAGIT_SURE = 12 * 3600                    # bir paylaşım en çok bu kadar açık kalır
+DAGIT_SABIR = 20 if TEST else 900         # kaynak tahtaya bu kadar süre ulaşılamazsa aktarım hata ile biter
+PARCA_EKI = ".acb-parca"
 APT_SECENEK = ["-o", "DPkg::Lock::Timeout=900", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
 SISTEM_GUNLUK = VERI + "/sistem-guncelleme.log"
 ACIK_KAL = VERI + "/acik-kal.json"        # güncelleme sırasında açık olan tahta, yeniden başlayınca açık kalsın diye
@@ -133,6 +137,66 @@ def guvenli_ad(ad):
     ad = os.path.basename(str(ad).replace("\\", "/"))
     ad = re.sub(r"[^\w .()\-]", "_", ad).strip().lstrip(".")
     return ad[:120] or "dosya"
+
+
+def klasor_adi_mi(ad):
+    return isinstance(ad, str) and 0 < len(ad) <= 200 and ad not in (".", "..") and not re.search(r"[/\\\x00-\x1f]", ad)
+
+
+def goreli_yol_mu(g):
+    """Dökümdeki yol klasörün içinde kalıyor mu? ('..', mutlak yol, boş parça kabul edilmez)"""
+    return isinstance(g, str) and 0 < len(g) <= 4000 and "\x00" not in g and not g.startswith("/") \
+        and all(p not in ("", ".", "..") for p in g.split("/"))
+
+
+def klasor_olc(kok, bitis=None):
+    """(bayt, dosya sayısı); bağlantılar izlenmez. Süre dolarsa (None, None)."""
+    bayt = sayi = 0
+    for d, alt, dosyalar in os.walk(kok):
+        if bitis and time.time() > bitis:
+            return None, None
+        for ad in dosyalar:
+            try:
+                st = os.lstat(os.path.join(d, ad))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                bayt += st.st_size
+                sayi += 1
+    return bayt, sayi
+
+
+def klasor_dokumu(kok):
+    """Klasörün içindekiler: alt klasörler, dosyalar [yol, bayt, değişme zamanı, izin] ve klasör içi bağlantılar."""
+    dizinler, dosyalar, baglar = [], [], []
+    for d, alt, adlar in os.walk(kok):
+        g = os.path.relpath(d, kok).replace(os.sep, "/")
+        on = "" if g == "." else g + "/"
+        for ad in list(alt) + adlar:
+            yol = os.path.join(d, ad)
+            try:
+                st = os.lstat(yol)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                hedef = os.readlink(yol)
+                # yalnızca klasörün içini gösteren göreli bağlantılar taşınır
+                ic = os.path.normpath(os.path.join(os.path.dirname(on + ad), hedef))
+                if not os.path.isabs(hedef) and not ic.startswith("..") and len(hedef) < 1000:
+                    baglar.append([on + ad, hedef])
+            elif stat.S_ISDIR(st.st_mode):
+                dizinler.append(on + ad)
+            elif stat.S_ISREG(st.st_mode):
+                dosyalar.append([on + ad, st.st_size, int(st.st_mtime), st.st_mode & 0o777])
+    return {"dizinler": dizinler, "dosyalar": dosyalar, "baglar": baglar, "toplam": sum(x[1] for x in dosyalar)}
+
+
+def boyut_yazisi(b):
+    return "%.1f GB" % (b / 1e9) if b >= 1e9 else "%d MB" % max(1, round(b / 1e6))
+
+
+class AktarimHatasi(Exception):
+    pass
 
 
 def yerel_ip():
@@ -256,6 +320,20 @@ class Servis:
         self.sg_kuyruk = queue.Queue()
         self.sg_son_denetim = 0
         self.m_acil = ""                         # acil durum kodunun özeti (kodun kendisi tahtada tutulmaz)
+        self.masaustu = None                     # oturumdaki kullanıcının masaüstü: (yol, uid, gid) — kilit ekranı bildirir
+        self.klasorler = None                    # panele bir kez gönderilecek masaüstü klasör listesi
+        self.paylasim = None                     # bu tahta kaynak: {"id","ad","anahtar","kok","dokum","bitis","son"}
+        self.aktarim = None                      # bu tahta alıyor: {"id","r","ad","d","y","b","t","h","m"}
+        self.aktar_is = None                     # alma iş parçacığı
+        self.aktar_iptal = threading.Event()
+        self.aktar_bekleyen = None               # masaüstü öğrenilince sürdürülecek kayıtlı iş
+        try:
+            with open(AKTARIM_KAYIT, encoding="utf-8") as f:
+                kayit = json.load(f)
+            if kayit.get("bitis", 0) > time.time():
+                self.aktar_bekleyen = kayit
+        except Exception:
+            pass
         try:
             # Program güncelleme için yeniden başladıysa ve tahta o sırada açıktıysa dersi bölme: açık kal.
             with open(ACIK_KAL, encoding="utf-8") as f:
@@ -382,10 +460,14 @@ class Servis:
         """Sunucuya durumu bildirir, bekleyen komutları ve değişen ayarı alır."""
         with self.m_kilit:
             son, ayar_no = self.m_son, self.m_ayar_no
+        kl = self.klasorler
         j = self.m_istek("/v1/t/dinle", {
             "id": self.tid, "anahtar": self.a["anahtar"], "son": son, "ayar": ayar_no, "bekle": bekle,
             "durum": {"k": self.kilitli and self.etkin(), "y": bool(self.yayin), "v": SURUM,
-                      "g": self.guncelleme, "ip": yerel_ip(), "sg": self.sg_sayi, "sd": self.sg_durum}}, bekle + 15)
+                      "g": self.guncelleme, "ip": yerel_ip(), "sg": self.sg_sayi, "sd": self.sg_durum,
+                      "ak": self.aktarim_ozeti(), "kl": kl}}, bekle + 15)
+        if kl is not None and self.klasorler is kl:
+            self.klasorler = None                # liste panele ulaştı; yeniden istenene kadar gönderilmez
         with self.m_kilit:
             if self.m_ilk:
                 # Tahta yeni açıldı: sunucuda bekleyen ESKİ komutlar (ör. dünkü "kapat") uygulanmaz.
@@ -921,9 +1003,9 @@ class Servis:
         if TEST:
             return
         def yap():
-            # Sistem güncellemesi sürüyorsa bitmesini bekle (en çok 2 saat); yarıda kapatmak tahtayı bozabilir.
+            # Sistem güncellemesi ya da klasör aktarımı sürüyorsa bitmesini bekle (en çok 2 saat).
             bitis = time.time() + 7200
-            while (paket_isi_var() or self.sg_suruyor()) and time.time() < bitis:
+            while (paket_isi_var() or self.sg_suruyor() or self.aktarim_suruyor()) and time.time() < bitis:
                 time.sleep(10)
             subprocess.Popen(["systemctl", "poweroff" if eylem == "kapat" else "reboot"])
         threading.Thread(target=yap, daemon=True).start()
@@ -964,6 +1046,14 @@ class Servis:
                 gunluk("Program güncellemesi ertelendi: sistem güncellemesi sürüyor")
             else:
                 self.indir_kuyruk.put(("guncelle",))
+        elif e == "klasorler":
+            threading.Thread(target=self.klasorleri_listele, daemon=True).start()
+        elif e == "dagit-sun":
+            threading.Thread(target=self.paylasim_ac, args=(x,), daemon=True).start()
+        elif e == "dagit-al":
+            self.aktarim_baslat(x)
+        elif e == "dagit-iptal":
+            self.aktarim_iptal()
         elif e == "sistem-denetle":
             if not self.sg_suruyor() and self.sg_durum != "denetleniyor":
                 self.sg_kuyruk.put(("denetle", ""))
@@ -1182,6 +1272,16 @@ class Servis:
         servis = self
 
         class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"        # çok dosyalı klasörlerde her dosya için yeniden bağlanılmasın
+            timeout = 120
+
+            def setup(self):
+                BaseHTTPRequestHandler.setup(self)
+                try:                             # küçük dosyalarda başlık ve gövde arasında 40 ms beklenmesin
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
+
             def log_message(self, *a):
                 pass
 
@@ -1205,6 +1305,63 @@ class Servis:
                 self.basliklar()
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+
+            def do_GET(self):
+                # Tahtadan tahtaya klasör dağıtımı: yalnızca paylaşım açıkken ve anahtarı bilen tahtaya, salt okunur.
+                p = servis.paylasim
+                m = re.fullmatch(r"/dagit/([\w\-]{20,80})/(liste|d/(\d{1,9}))", urllib.parse.urlparse(self.path).path)
+                if not m or not p or time.time() > p["bitis"] or not esit(m.group(1), p["anahtar"]):
+                    return self.duz(404, b"yok")
+                p["son"] = time.time()
+                if m.group(2) == "liste":
+                    return self.duz(200, json.dumps(dict(p["dokum"], ad=p["ad"], id=p["id"])).encode(), "application/json")
+                no = int(m.group(3))
+                if no >= len(p["dokum"]["dosyalar"]):
+                    return self.duz(404, b"yok")
+                goreli, boyut = p["dokum"]["dosyalar"][no][:2]
+                try:
+                    fd = os.open(os.path.join(p["kok"], goreli), os.O_RDONLY | os.O_NOFOLLOW)
+                except OSError:
+                    return self.duz(409, b"degisti")
+                with os.fdopen(fd, "rb") as f:
+                    st = os.fstat(f.fileno())
+                    if not stat.S_ISREG(st.st_mode) or st.st_size != boyut:
+                        return self.duz(409, b"degisti")     # döküm çıkarıldıktan sonra dosya değişmiş
+                    bas = 0
+                    a = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range", "") or "")
+                    if a:
+                        bas = int(a.group(1))
+                        if bas > boyut:
+                            return self.duz(416, b"aralik")
+                    self.send_response(206 if a else 200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(boyut - bas))
+                    if a:
+                        self.send_header("Content-Range", "bytes %d-%d/%d" % (bas, boyut - 1, boyut))
+                    self.end_headers()
+                    f.seek(bas)
+                    kalan = boyut - bas
+                    while kalan > 0:
+                        parca = f.read(min(kalan, 1 << 20))
+                        if not parca:
+                            self.close_connection = True
+                            return
+                        try:
+                            self.wfile.write(parca)
+                        except OSError:              # alan tahta bağlantıyı kapattı (kapandı, iptal edildi)
+                            self.close_connection = True
+                            return
+                        kalan -= len(parca)
+                        p["son"] = time.time()
+                        if TEST and os.environ.get("ACB_TEST_YAVAS"):
+                            time.sleep(float(os.environ["ACB_TEST_YAVAS"]))     # denemede yarıda kesme senaryoları için
+
+            def duz(self, kod, govde, tur="text/plain"):
+                self.send_response(kod)
+                self.send_header("Content-Type", tur)
+                self.send_header("Content-Length", str(len(govde)))
+                self.end_headers()
+                self.wfile.write(govde)
 
             def do_PUT(self):
                 u = urllib.parse.urlparse(self.path)
@@ -1251,10 +1408,332 @@ class Servis:
                 servis.kuyruk.put(("yuklendi", tur, yol, ad))
                 self.yanit(200, {"ad": ad})
 
+        class Kapi(ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                pass                             # yarıda kopan bağlantılar günlüğü doldurmasın
+
         try:
-            ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+            Kapi(("0.0.0.0", PORT), H).serve_forever()
         except Exception as h:
             gunluk("Dosya alma kapısı açılamadı:", h)
+
+    # ---------- tahtadan tahtaya klasör dağıtımı ----------
+    def masaustu_al(self, s, yol):
+        """Kilit ekranı (oturumdaki kullanıcı) masaüstünün yerini bildirir; kullanıcının kimliğini soket verir."""
+        try:
+            _, uid, gid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+            yol = os.path.realpath(str(yol))
+            if not os.path.isdir(yol):
+                return
+            if uid != 0 and not TEST:
+                ev = os.path.realpath(pwd.getpwuid(uid).pw_dir)
+                if not (yol + os.sep).startswith(ev + os.sep):
+                    return                       # masaüstü kullanıcının kendi ev dizininde olmalı
+            self.masaustu = (yol, uid, gid)
+        except Exception as h:
+            gunluk("Masaüstü öğrenilemedi:", h)
+            return
+        if self.aktar_bekleyen:                  # program yeniden başlamadan önce süren iş
+            kayit, self.aktar_bekleyen = self.aktar_bekleyen, None
+            if kayit.get("r") == "sun":
+                threading.Thread(target=self.paylasim_ac, args=(kayit["x"], kayit["bitis"]), daemon=True).start()
+            else:
+                self.aktarim_baslat(kayit["x"])
+
+    def aktarim_kaydet(self, r=None, x=None, bitis=None):
+        try:
+            if r is None:
+                if os.path.exists(AKTARIM_KAYIT):
+                    os.unlink(AKTARIM_KAYIT)
+            else:
+                with open(AKTARIM_KAYIT + ".yeni", "w", encoding="utf-8") as f:
+                    json.dump({"r": r, "x": x, "bitis": bitis}, f)
+                os.chmod(AKTARIM_KAYIT + ".yeni", 0o600)
+                os.replace(AKTARIM_KAYIT + ".yeni", AKTARIM_KAYIT)
+        except Exception:
+            pass
+
+    def aktarim_bildir(self):
+        self.durum_gonder = True
+        self.uyan.set()
+
+    def aktarim_ozeti(self):
+        if self.aktarim:
+            return dict(self.aktarim)
+        p = self.paylasim
+        if p:
+            if time.time() > p["bitis"]:
+                self.paylasim = None
+                self.aktarim_kaydet()
+                return None
+            return {"id": p["id"], "r": "sun", "ad": p["ad"], "d": "paylasiyor", "y": 0, "b": 0, "t": p["dokum"]["toplam"], "h": 0, "m": ""}
+        return None
+
+    def aktarim_suruyor(self):
+        """Tahta klasör alıyor ya da az önce başka tahtaya veriyorsa kapanma/yeniden başlatma bekletilir."""
+        a, p = self.aktarim, self.paylasim
+        return bool((a and a["d"] in ("hazirlaniyor", "iniyor")) or (p and time.time() - p["son"] < 120))
+
+    def klasorleri_listele(self):
+        if not self.masaustu:
+            self.klasorler = {"l": [], "h": "Tahtada oturum açık değil; masaüstü okunamadı."}
+            return self.aktarim_bildir()
+        kok, liste, bitis = self.masaustu[0], [], time.time() + 25
+        try:
+            for ad in sorted(os.listdir(kok), key=str.lower):
+                yol = os.path.join(kok, ad)
+                if ad.startswith(".") or os.path.islink(yol) or not os.path.isdir(yol) or not klasor_adi_mi(ad):
+                    continue
+                b, n = klasor_olc(yol, bitis)
+                liste.append({"ad": ad, "b": b or 0, "n": n or 0})
+                if len(liste) == 40:
+                    break
+            self.klasorler = {"l": liste, "h": ""}
+        except Exception as h:
+            self.klasorler = {"l": [], "h": "Masaüstü okunamadı: %s" % h}
+        self.aktarim_bildir()
+
+    def paylasim_ac(self, x, bitis=None):
+        """Bu tahta kaynak: masaüstündeki klasörü okul ağındaki diğer tahtalara (anahtarı bilenlere) okutur."""
+        try:
+            ad, anahtar = x.get("ad"), str(x.get("anahtar", ""))
+            if not self.masaustu or not klasor_adi_mi(ad) or not re.fullmatch(r"[\w\-]{20,80}", anahtar):
+                return
+            kok = os.path.join(self.masaustu[0], ad)
+            if os.path.islink(kok) or not os.path.isdir(kok):
+                return
+            dokum = klasor_dokumu(kok)
+            bitis = bitis or time.time() + DAGIT_SURE
+            self.paylasim = {"id": str(x.get("id", ""))[:16], "ad": ad, "anahtar": anahtar, "kok": kok, "dokum": dokum,
+                             "bitis": bitis, "son": 0}
+            self.aktarim_kaydet("sun", {"id": x.get("id"), "ad": ad, "anahtar": anahtar}, bitis)
+            gunluk("Klasör paylaşılıyor:", ad, "-", len(dokum["dosyalar"]), "dosya,", boyut_yazisi(dokum["toplam"]))
+            self.aktarim_bildir()
+        except Exception as h:
+            gunluk("Klasör paylaşılamadı:", h)
+
+    def aktarim_iptal(self):
+        self.aktar_iptal.set()
+        self.aktar_bekleyen = None
+        if self.paylasim:
+            gunluk("Klasör paylaşımı kapatıldı:", self.paylasim["ad"])
+            self.paylasim = None
+        if not (self.aktar_is and self.aktar_is.is_alive()):
+            self.aktarim = None
+        self.aktarim_kaydet()
+        self.aktarim_bildir()
+
+    def aktarim_baslat(self, x):
+        if self.aktar_is and self.aktar_is.is_alive():
+            if self.aktarim and self.aktarim.get("id") == str(x.get("id", ""))[:16]:
+                return                           # aynı iş zaten sürüyor
+            self.aktar_iptal.set()
+            self.aktar_is.join(15)
+        self.aktar_iptal = threading.Event()
+        self.aktar_is = threading.Thread(target=self.aktarim_al, args=(x, self.aktar_iptal), daemon=True)
+        self.aktar_is.start()
+
+    def aktarim_al(self, x, iptal):
+        """Bu tahta alıyor: klasörü kaynak tahtadan okul ağı üzerinden çeker. Kesilirse kaldığı yerden sürer."""
+        a = {"id": str(x.get("id", ""))[:16], "r": "al", "ad": str(x.get("ad", ""))[:200], "d": "hazirlaniyor",
+             "y": 0, "b": 0, "t": 0, "h": 0, "m": ""}
+        self.aktarim = a
+
+        def bitir(durum, mesaj=""):
+            a["d"], a["m"], a["h"] = durum, mesaj, 0
+            if durum == "bitti":
+                a["y"] = 100
+            self.aktarim_kaydet()
+            gunluk("Klasör aktarımı:", a["ad"], "-", durum, mesaj)
+            self.aktarim_bildir()
+
+        try:
+            ad, anahtar, ip = x.get("ad"), str(x.get("anahtar", "")), str(x.get("ip", ""))
+            port = int(x.get("port", 0))
+            if not (klasor_adi_mi(ad) and re.fullmatch(r"[\w\-]{20,80}", anahtar)
+                    and re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip) and 0 < port < 65536):
+                return bitir("hata", "Geçersiz aktarım bilgisi.")
+            if not self.masaustu:
+                # oturum henüz açılmadı: kilit ekranı bağlanınca sürdürülür
+                self.aktar_bekleyen = {"r": "al", "x": x, "bitis": time.time() + DAGIT_SURE}
+                self.aktarim_kaydet("al", x, self.aktar_bekleyen["bitis"])
+                a["m"] = "Tahtada oturum açılması bekleniyor."
+                return self.aktarim_bildir()
+            masa, uid, gid = self.masaustu
+            kok = os.path.join(masa, ad)
+            self.aktarim_kaydet("al", x, time.time() + DAGIT_SURE)
+            self.aktarim_bildir()
+            son_iyi, son_bildirim, olcum, kapali = time.time(), 0, [time.time(), 0], False
+            bos_tur = 0                          # bağlantı kurulduğu hâlde tek dosya bile tamamlanamayan art arda deneme sayısı
+
+            def sahiplen(yol):
+                try:
+                    os.lchown(yol, uid, gid)
+                except OSError:
+                    pass
+
+            def icinde(yol):
+                """Yazılacak yer gerçekten hedef klasörün içinde mi? (bağlantı ile dışarı çıkılmasın)"""
+                return (os.path.realpath(os.path.dirname(yol)) + os.sep).startswith(os.path.realpath(kok) + os.sep) \
+                    or os.path.realpath(os.path.dirname(yol)) == os.path.realpath(kok)
+
+            def ilerleme(zorla=False):
+                nonlocal son_bildirim
+                simdi = time.time()
+                if simdi - olcum[0] >= 2:
+                    a["h"] = int((a["b"] - olcum[1]) / (simdi - olcum[0]))
+                    olcum[0], olcum[1] = simdi, a["b"]
+                a["y"] = min(99, int(a["b"] * 100 / a["t"])) if a["t"] else 0
+                if zorla or simdi - son_bildirim >= (1 if TEST else 4):
+                    son_bildirim = simdi
+                    self.aktarim_bildir()
+
+            while True:
+                if iptal.is_set():
+                    return bitir("iptal")
+                bag, liste_alindi = None, False
+                try:
+                    bag = http.client.HTTPConnection(ip, port, timeout=30)
+                    bag.request("GET", "/dagit/%s/liste" % anahtar)
+                    y = bag.getresponse()
+                    govde = y.read()
+                    if y.status == 404:
+                        # kaynak tahta paylaşımı henüz açmamış olabilir (büyük klasörün dökümü zaman alır): beklenir
+                        kapali = True
+                        raise IOError("paylaşım henüz açık değil")
+                    if y.status != 200:
+                        raise IOError("liste alınamadı: %d" % y.status)
+                    kapali = False
+                    try:
+                        dokum = json.loads(govde.decode("utf-8"))
+                        dosyalar = [(str(d[0]), int(d[1]), int(d[2]), int(d[3])) for d in dokum["dosyalar"]]
+                        dokum["baglar"] = [(str(b[0]), str(b[1])) for b in dokum["baglar"]]
+                        gecerli = all(goreli_yol_mu(g) for g in dokum["dizinler"]) \
+                            and all(goreli_yol_mu(d[0]) and d[1] >= 0 for d in dosyalar) \
+                            and all(goreli_yol_mu(b[0]) for b in dokum["baglar"])
+                    except (ValueError, KeyError, TypeError, IndexError):
+                        gecerli = False
+                    if not gecerli:
+                        return bitir("hata", "Kaynak tahtadan gelen liste geçersiz.")
+                    son_iyi, liste_alindi = time.time(), True
+                    # zaten tam olan dosyalar atlanır (yarıda kalan aktarım buradan sürer)
+                    tam = set()
+                    for no, (g, boyut, zaman, izin) in enumerate(dosyalar):
+                        try:
+                            st = os.lstat(os.path.join(kok, g))
+                            if stat.S_ISREG(st.st_mode) and st.st_size == boyut and int(st.st_mtime) == zaman:
+                                tam.add(no)
+                        except OSError:
+                            pass
+                    a["t"] = sum(d[1] for d in dosyalar)
+                    a["b"] = sum(dosyalar[no][1] for no in tam)
+                    olcum[1] = a["b"]
+                    gereken = a["t"] - a["b"]
+                    bos = shutil.disk_usage(masa).free
+                    if bos < gereken + 200 * 1024 * 1024:
+                        return bitir("hata", "Tahtada yeterli boş yer yok: %s gerekli, %s boş." % (boyut_yazisi(gereken), boyut_yazisi(bos)))
+                    if os.path.islink(kok):
+                        return bitir("hata", "Masaüstünde aynı adlı bir kısayol var.")
+                    os.makedirs(kok, exist_ok=True)
+                    sahiplen(kok)
+                    for g in dokum["dizinler"]:
+                        yol = os.path.join(kok, g)
+                        if not icinde(yol) or os.path.islink(yol):
+                            return bitir("hata", "Hedef klasörde beklenmeyen bir kısayol var: " + g)
+                        os.makedirs(yol, exist_ok=True)
+                        sahiplen(yol)
+                    a["d"] = "iniyor"
+                    ilerleme(True)
+                    for no, (g, boyut, zaman, izin) in enumerate(dosyalar):
+                        if iptal.is_set():
+                            return bitir("iptal")
+                        if no in tam:
+                            continue
+                        yol = os.path.join(kok, g)
+                        if not icinde(yol):
+                            return bitir("hata", "Hedef klasörde beklenmeyen bir kısayol var: " + g)
+                        parca = yol + PARCA_EKI
+                        bas = 0
+                        try:
+                            st = os.lstat(parca)
+                            if stat.S_ISREG(st.st_mode) and st.st_size <= boyut:
+                                bas = st.st_size
+                            else:
+                                os.unlink(parca)
+                        except OSError:
+                            pass
+                        if bas < boyut or boyut == 0:
+                            bag.request("GET", "/dagit/%s/d/%d" % (anahtar, no), headers={"Range": "bytes=%d-" % bas} if bas else {})
+                            y = bag.getresponse()
+                            if y.status == 409:
+                                y.read()
+                                return bitir("hata", "Kaynak klasör aktarım sırasında değişti. Dağıtımı yeniden başlatın.")
+                            if y.status == 404:
+                                y.read()
+                                kapali = True
+                                raise IOError("paylaşım kapandı")
+                            if y.status not in (200, 206):
+                                raise IOError("dosya alınamadı: %d" % y.status)
+                            if y.status == 200:
+                                bas = 0
+                            fd = os.open(parca, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (0 if bas else os.O_TRUNC), 0o600)
+                            with os.fdopen(fd, "r+b" if bas else "wb") as f:
+                                f.seek(bas)
+                                a["b"] += bas
+                                while True:
+                                    veri = y.read(1 << 20)
+                                    if not veri:
+                                        break
+                                    f.write(veri)
+                                    a["b"] += len(veri)
+                                    son_iyi = time.time()
+                                    ilerleme()
+                                    if iptal.is_set():
+                                        a["b"] -= f.tell()
+                                        return bitir("iptal")
+                                yazilan = f.tell()
+                            if yazilan != boyut:
+                                a["b"] -= yazilan
+                                raise IOError("eksik veri")
+                        else:
+                            a["b"] += boyut
+                        if os.path.islink(yol) or os.path.isdir(yol):
+                            return bitir("hata", "Hedefte aynı adlı bir klasör ya da kısayol var: " + g)
+                        os.chmod(parca, int(izin) & 0o777)
+                        os.utime(parca, (zaman, zaman))
+                        sahiplen(parca)
+                        os.replace(parca, yol)
+                        bos_tur = 0
+                    for g, hedef in dokum["baglar"]:
+                        yol = os.path.join(kok, g)
+                        ic = os.path.normpath(os.path.join(os.path.dirname(g), str(hedef)))
+                        if os.path.isabs(str(hedef)) or ic.startswith("..") or not icinde(yol) or os.path.lexists(yol):
+                            continue
+                        os.symlink(str(hedef), yol)
+                        sahiplen(yol)
+                    return bitir("bitti")
+                except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as h:
+                    if isinstance(h, OSError) and h.errno in (28, 30, 13):     # yer kalmadı / salt okunur / izin yok
+                        return bitir("hata", "Tahtaya yazılamadı: %s" % h.strerror)
+                    bos_tur += 1 if liste_alindi else 0
+                    if bos_tur >= (3 if TEST else 30):
+                        return bitir("hata", "Aktarım tamamlanamadı (%s). Dağıtımı yeniden başlatın." % h)
+                    if time.time() - son_iyi > DAGIT_SABIR:
+                        if kapali:
+                            return bitir("hata", "Kaynak tahtadaki paylaşım kapalı. Dağıtımı yeniden başlatın.")
+                        return bitir("hata", "Kaynak tahtaya ulaşılamadı. Kaynak tahta açık mı, iki tahta aynı okul ağında mı?")
+                    a["m"], a["h"] = ("Kaynak tahtanın hazırlanması bekleniyor…" if kapali else "Bağlantı koptu, yeniden deneniyor…"), 0
+                    ilerleme(True)
+                    iptal.wait(1 if TEST else (3 if kapali else 8))
+                    a["m"] = ""
+                finally:
+                    if bag:
+                        try:
+                            bag.close()
+                        except Exception:
+                            pass
+        except Exception as h:
+            bitir("hata", "Beklenmeyen hata: %s" % h)
 
     # ---------- kilit ekranı ile konuşma ----------
     def kapat_istemci(self, s):
@@ -1331,7 +1810,11 @@ class Servis:
                 self.istemciler[s] = tampon[-4096:]
                 for satir in satirlar:
                     try:
-                        self.ekran_mesaji(json.loads(satir.decode()))
+                        m = json.loads(satir.decode())
+                        if "masaustu" in m:
+                            self.masaustu_al(s, m["masaustu"])
+                        else:
+                            self.ekran_mesaji(m)
                     except Exception:
                         pass
             while True:

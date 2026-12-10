@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.8.1"
+SURUM = "0.9.0"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -483,6 +483,7 @@ class Ekran:
             self.sok = s
             self.tampon = b""
             GLib.io_add_watch(s.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.oku)
+            self.gonder({"masaustu": masaustu()})    # klasör dağıtımı için: servis masaüstünün yerini bilsin
         except Exception:
             self.sok = None
 
