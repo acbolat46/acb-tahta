@@ -230,6 +230,15 @@ async function panelGoster() {
         <button class="ikincil" id="acilYenile">Kodu değiştir</button>
       </div></div>
     </div>
+    <h2>Büyük klasör dağıtma (tahtadan tahtaya)</h2><div class="kart" id="dagitKutu">
+      <p class="not" style="margin-top:0">Z-kitap gibi büyük bir klasörü <b>tek bir tahtaya</b> USB ile kopyalayın; buradan diğer tahtalara dağıtın. Dosyalar internete çıkmaz, okulun kablolu ağı üzerinden doğrudan tahtadan tahtaya gider.</p>
+      <div class="sira"><span class="not" style="margin:0">Klasörün bulunduğu tahta:</span><select id="dgKaynak"></select><button class="ikincil kucuk" id="dgListele">Klasörleri göster</button></div>
+      <div id="dgKlasorler" style="margin-top:10px"></div>
+      <p class="not" id="dgHedef"></p>
+      <div class="sira esit"><button id="dgBaslat">Diğer tahtalara dağıt</button><button class="ikincil" id="dgKapat">Durdur ve paylaşımı kapat</button></div>
+      <div id="dgDurum" style="margin-top:10px"></div>
+      <p class="not">Klasör, alan tahtaların masaüstüne aynı adla kopyalanır. Tahta kilitliyken de sürer; bağlantı kesilirse kaldığı yerden devam eder. Aktarım bitene kadar <b>kaynak tahtayı kapatmayın</b>; panelden verilen kapatma komutları aktarım sürerken bekletilir.</p>
+    </div>
     <h2>Pardus sistem güncellemeleri</h2><div class="kart">
       <p class="not" style="margin-top:0" id="sgOzet">Tahtalar bekleyen güncellemeleri günde bir kez kendiliğinden denetler.</p>
       <div class="sira"><span class="not" style="margin:0">Bitince tahta:</span>
@@ -267,6 +276,21 @@ async function panelGoster() {
   $("#sayBaslat").onclick = () => { const dk = parseFloat($("#sayDk").value.trim().replace(",", ".")); if (!(dk > 0 && dk <= 240)) return bildir("Süre 1 ile 240 dakika arasında olmalı"); komut("sayac", { sn: Math.round(dk * 60), tam: true }); };
   $("#sayDur").onclick = () => komut("sayac-dur");
   $("#sgDenetle").onclick = () => komut("sistem-denetle");
+  $("#dgKaynak").onchange = () => { dgKaynak = $("#dgKaynak").value; dgKlasor = ""; dgIstendi = 0; dagitCiz(); };
+  $("#dgListele").onclick = async () => {
+    if (!dgKaynak) return bildir("Önce klasörün bulunduğu tahtayı seçin.");
+    dgIstendi = Date.now(); dgKlasor = ""; dagitCiz();
+    try { await api("komut", { tahtalar: [dgKaynak], e: "klasorler", x: {} }); setTimeout(yenile, 1500); setTimeout(yenile, 4000); } catch (h) { bildir(h.message); }
+  };
+  $("#dgBaslat").onclick = async () => {
+    if (!dgKaynak || !dgKlasor) return bildir("Önce tahtayı, sonra dağıtılacak klasörü seçin.");
+    try {
+      const j = await api("dagit", { kaynak: dgKaynak, ad: dgKlasor, tahtalar: hedefler() });
+      bildir(`${j.gonderilen} tahtaya dağıtım başladı` + (j.atlanan.length ? `; atlanan (kapalı ya da eski sürüm): ${j.atlanan.join(", ")}` : ""), j.atlanan.length > 0);
+      setTimeout(yenile, 1000);
+    } catch (h) { bildir(h.message, true); }
+  };
+  $("#dgKapat").onclick = ev => ikiAdim(ev.target, "dgKapat", "Emin misiniz? Süren aktarımlar durur", () => komut("dagit-iptal", {}, "*"));
   $("#sgYukle").onclick = e => ikiAdim(e.currentTarget, "sgyukle", "Emin misiniz? Ders dışı saat mi? Tekrar dokunun", () => komut("sistem-guncelle", { sonra: $("#sgSonra").value }));
   $("#duyuruGonder").onclick = () => { const m = $("#duyuruMetin").value.trim(); if (!m) return bildir("Önce duyuruyu yazın"); komut("duyuru", { metin: m, sn: +$("#duyuruSn").value }); };
   $("#duyuruKaldir").onclick = () => komut("duyuru-kapat");
@@ -308,6 +332,48 @@ function ikiAdim(el, anahtar, uyari, is) {
   onay[anahtar] = true; const eski = el.textContent; el.dataset.asil = eski; el.textContent = uyari;
   setTimeout(() => { if (onay[anahtar]) { delete onay[anahtar]; if (el.isConnected) el.textContent = eski; } }, 4000);
 }
+let dgKaynak = "", dgKlasor = "", dgIstendi = 0, dgSecenek = "";
+const boyutYaz = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
+const dagitabilir = t => t.acik && surumKarsilastir(t.v, "0.9.0") >= 0;
+/* Tahtadan tahtaya klasör dağıtımı bölümü: kaynak seçimi, klasör listesi ve süren aktarımların durumu. */
+function dagitCiz() {
+  const sec = $("#dgKaynak"); if (!sec) return;
+  const uygun = tahtalar.filter(dagitabilir), imza = uygun.map(t => t.id + t.ad).join("|");
+  if (imza !== dgSecenek) {
+    dgSecenek = imza;
+    if (!uygun.some(t => t.id === dgKaynak)) { dgKaynak = ""; dgKlasor = ""; }
+    sec.innerHTML = `<option value="">— tahta seçin —</option>` + uygun.map(t => `<option value="${kacis(t.id)}">${kacis(t.ad)}</option>`).join("");
+    sec.value = dgKaynak;
+  }
+  const k = tahtalar.find(t => t.id === dgKaynak), kutu = $("#dgKlasorler"), liste = k && k.kl;
+  const taze = liste && liste.z * 1000 > dgIstendi - 5000;
+  let html;
+  if (!uygun.length) html = `<p class="not" style="margin:0">Bu özellik için tahtalarda program sürümü 0.9.0 ya da üstü olmalı ve tahta açık olmalı.</p>`;
+  else if (!k) html = "";
+  else if (dgIstendi && !taze) html = Date.now() - dgIstendi < 40000 ? `<p class="not" style="margin:0">Masaüstündeki klasörler okunuyor…</p>` : `<p class="not" style="margin:0">Tahtadan yanıt gelmedi. Tahta açık mı? Yeniden deneyin.</p>`;
+  else if (!liste) html = `<p class="not" style="margin:0">“Klasörleri göster”e dokunun.</p>`;
+  else if (liste.h) html = `<p class="not" style="margin:0;color:#ffb4b4">${kacis(liste.h)}</p>`;
+  else if (!liste.l.length) html = `<p class="not" style="margin:0">Bu tahtanın masaüstünde klasör yok. Klasörü önce USB ile masaüstüne kopyalayın.</p>`;
+  else html = liste.l.map((x, i) => `<label style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid #ffffff14;cursor:pointer"><input type="radio" name="dgKl" value="${i}" ${x.ad === dgKlasor ? "checked" : ""} style="width:20px;height:20px"><span><b>${kacis(x.ad)}</b><br><span class="not" style="margin:0;font-size:13px">${boyutYaz(x.b)} · ${x.n.toLocaleString("tr-TR")} dosya</span></span></label>`).join("");
+  if (kutu.dataset.h !== html) {
+    kutu.dataset.h = html; kutu.innerHTML = html;
+    kutu.querySelectorAll("input[name=dgKl]").forEach(r => r.onchange = () => { dgKlasor = liste.l[+r.value].ad; dagitCiz(); });
+  }
+  const alacak = tahtalar.filter(t => t.id !== dgKaynak && dagitabilir(t) && (!secili.size || secili.has(t.id)));
+  $("#dgHedef").textContent = !k ? "" : (secili.size ? "Alacak tahtalar (seçili olanlar): " : "Alacak tahtalar (açık olanların hepsi): ") + (alacak.length ? alacak.map(t => t.ad).join(", ") : "yok") + ". Yalnızca bazı tahtalara göndermek için yukarıdaki listeden o tahtaları seçin.";
+  $("#dgBaslat").disabled = !(k && dgKlasor && alacak.length);
+  const suren = tahtalar.filter(t => t.acik && t.ak);
+  $("#dgKapat").style.display = suren.length ? "" : "none";
+  $("#dgDurum").innerHTML = suren.map(t => {
+    const a = t.ak;
+    if (a.r === "sun") return `<div class="not" style="margin:6px 0"><b>${kacis(t.ad)}</b> paylaşıyor: ${kacis(a.ad)} (${boyutYaz(a.t)})</div>`;
+    const kalan = a.h > 0 ? Math.ceil((a.t - a.b) / a.h / 60) : 0;
+    const yazi = a.d === "bitti" ? "tamamlandı" : a.d === "hata" ? "HATA: " + a.m : a.d === "iptal" ? "durduruldu" : a.d === "hazirlaniyor" ? (a.m || "hazırlanıyor…")
+      : `%${a.y} · ${boyutYaz(a.b)} / ${boyutYaz(a.t)}` + (a.m ? " · " + a.m : a.h > 0 ? ` · ${boyutYaz(a.h)}/sn · yaklaşık ${kalan} dk kaldı` : "");
+    const renk = a.d === "hata" ? "#ff6b6b" : a.d === "bitti" ? "#5ad18a" : "var(--ana)";
+    return `<div style="margin:8px 0"><div class="not" style="margin:0 0 4px"><b>${kacis(t.ad)}</b> — ${kacis(a.ad)}: ${kacis(yazi)}</div><div style="height:8px;border-radius:4px;background:#ffffff1f;overflow:hidden"><div style="height:100%;width:${a.d === "bitti" ? 100 : a.y}%;background:${renk}"></div></div></div>`;
+  }).join("");
+}
 const hedefler = () => secili.size ? tahtalar.filter(t => secili.has(t.id)).map(t => t.id) : "*";
 function surumKarsilastir(a, b) {
   const x = String(a || "0").split(".").map(Number), y = String(b || "0").split(".").map(Number);
@@ -348,13 +414,15 @@ function listeCiz() {
       : bekleyen.length ? `${bekleyen.length} tahtada bekleyen güncelleme var: ${bekleyen.map(t => t.ad + " (" + t.sg + ")").join(", ")}`
       : "Bekleyen sistem güncellemesi görünmüyor. Tahtalar günde bir kez kendiliğinden denetler.";
   }
+  dagitCiz();
   if (!tahtalar.length) { liste.innerHTML = `<div class="not">Henüz tahta yok. “Diğer işlemler” altından kurulum paketini indirip tahtalara kurun.</div>`; return; }
   liste.innerHTML = tahtalar.map(t => {
     const rozet = !t.acik ? `<span class="rozet yok">Kapalı</span>` : t.g ? `<span class="rozet yayin">Güncelleme: ${kacis(t.g)}</span>` : t.y ? `<span class="rozet yayin">Yayında</span>` : t.k ? `<span class="rozet kilitli">Kilitli</span>` : `<span class="rozet acik">Açık</span>` + (t.kim ? `<div class="not" style="margin:6px 0 0;font-size:13px">${kacis(t.kim)} · ${new Date(t.acilis * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</div>` : "");
     const sistem = !t.acik ? "" : t.sd ? `<div class="not" style="margin:6px 0 0;font-size:13px;color:#ffd166">Sistem: ${kacis(t.sd)}</div>`
       : t.sg > 0 ? `<div class="not" style="margin:6px 0 0;font-size:13px">${t.sg} sistem güncellemesi var</div>` : "";
+    const ak = t.acik && t.ak, aktar = !ak ? "" : `<div class="not" style="margin:6px 0 0;font-size:13px;color:${ak.d === "hata" ? "#ff8a8a" : "#ffd166"}">Klasör: ${ak.r === "sun" ? "paylaşıyor" : ak.d === "bitti" ? "tamamlandı" : ak.d === "hata" ? "hata" : ak.d === "iptal" ? "durduruldu" : "%" + ak.y}</div>`;
     const sil = t.acik ? "" : `<div style="margin-top:8px"><button class="ikincil kucuk" data-sil="${kacis(t.id)}">Listeden sil</button></div>`;
-    return `<div class="kart tahta ${secili.has(t.id) ? "secili" : ""}" data-k="${kacis(t.id)}"><div class="isaret"></div><div class="ad">${kacis(t.ad)}</div>${rozet}${sistem}${sil}</div>`;
+    return `<div class="kart tahta ${secili.has(t.id) ? "secili" : ""}" data-k="${kacis(t.id)}"><div class="isaret"></div><div class="ad">${kacis(t.ad)}</div>${rozet}${sistem}${aktar}${sil}</div>`;
   }).join("");
   liste.querySelectorAll(".tahta").forEach(el => el.onclick = ev => {
     if (ev.target.dataset.sil) return ikiAdim(ev.target, "sil" + ev.target.dataset.sil, "Emin misiniz?", async () => { try { await api(`tahta/${ev.target.dataset.sil}/sil`, {}); yenile(); } catch (e) { bildir(e.message); } });
@@ -567,7 +635,7 @@ async function paketIndir() {
 /* ---------- kayıtlar ---------- */
 async function kayitlariGoster() {
   try {
-    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi", acil: "Acil durum yayını başlattı", "sistem-guncelle": "Sistem güncellemesi başlattı" };
+    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi", acil: "Acil durum yayını başlattı", "sistem-guncelle": "Sistem güncellemesi başlattı", dagit: "Klasör dağıttı" };
     $("#kayitlar").innerHTML = !k.length ? `<p class="not">Son 7 günde kayıt yok.</p>` :
       `<table><tr><th>Zaman</th><th>Tahta</th><th>Kim</th><th>İşlem</th></tr>` +
       k.map(x => `<tr><td>${new Date(x.zaman * 1000).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td><td>${kacis(x.tahta)}</td><td>${kacis(x.kim)}</td><td>${ad[x.eylem] || kacis(x.eylem)}</td></tr>`).join("") + `</table>`;
