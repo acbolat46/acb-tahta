@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.9.0"
+SURUM = "0.9.1"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -184,6 +184,7 @@ def oynatici_komutu(y):
 # ---------- tahta kilitlenince oynayan video ve sesi duraklatma ----------
 KENDI_SESLERIMIZ = ("canberra-gtk-play", "paplay")
 SUSTURULAN = os.path.join(ONBELLEK, "susturulan.json")
+ONARIM_BITIS = 1814389200          # 1 Temmuz 2027: kısık ses onarımı bu tarihe kadar çalışır, sonra kendiliğinden devreden çıkar
 medya_kilidi = threading.Lock()
 medya_no = [0]
 
@@ -217,26 +218,24 @@ def oynaticilari_duraklat():
     return adlar
 
 
-def kalan_sesleri_sustur():
-    """Duraklat komutunu dinlemeyen programların sesini kısar; kilit açılınca geri açılır."""
-    if not shutil.which("pactl"):
-        return []
+def kisik_sesleri_ac():
+    """0.8.1 ve 0.9.0 sürümleri, kilitlenince duraklamayan programların sesini kısıyordu; tahta o hâlde kapatılınca
+    Pardus ‘bu program sessiz’ ayarını kalıcı hatırlıyor ve örneğin Chrome’dan hiç ses çıkmıyordu.
+    Bu sürüm hiçbir programın sesini kısmaz; önceki sürümlerin kıstığı sesleri de buradan geri açar."""
+    if time.time() > ONARIM_BITIS or not shutil.which("pactl"):
+        return 0
     try:
-        akislar = json.loads(_calistir(["pactl", "-f", "json", "list", "sink-inputs"]) or "[]")
+        cikti = subprocess.run(["pactl", "list", "sink-inputs"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4,
+                               env=dict(os.environ, LC_ALL="C", LANG="C")).stdout.decode("utf-8", "replace")
     except Exception:
-        return []
-    susturulan = []
-    for a in akislar if isinstance(akislar, list) else []:
-        try:
-            oz = a.get("properties") or {}
-            if a.get("corked") or a.get("mute") or oz.get("application.process.binary") in KENDI_SESLERIMIZ:
-                continue
-            no = int(a["index"])
-            _calistir(["pactl", "set-sink-input-mute", str(no), "1"], 3)
-            susturulan.append(no)
-        except Exception:
-            continue
-    return susturulan
+        return 0
+    acilan = 0
+    for blok in re.split(r"(?m)^Sink Input #", cikti)[1:]:
+        no = re.match(r"\d+", blok)
+        if no and re.search(r"(?m)^\s*Mute:\s*yes\s*$", blok):
+            _calistir(["pactl", "set-sink-input-mute", no.group(0), "0"], 3)
+            acilan += 1
+    return acilan
 
 
 def sesleri_geri_ac():
@@ -252,28 +251,10 @@ def sesleri_geri_ac():
 
 def medya_duraklat(yayin_var):
     medya_no[0] += 1
-    benim = medya_no[0]
 
     def is_():
         try:
-            oynaticilari_duraklat()
-            if yayin_var():
-                return                       # yönetici video yayınlıyor: onun sesine dokunma
-            time.sleep(1.5)                  # oynatıcılara durmaları için süre tanı
-            with medya_kilidi:
-                if benim != medya_no[0] or yayin_var():
-                    return                   # bu arada tahta açıldı
-                liste = kalan_sesleri_sustur()
-                if liste:
-                    eski = []
-                    try:
-                        with open(SUSTURULAN) as f:
-                            eski = json.load(f)
-                    except Exception:
-                        pass
-                    os.makedirs(ONBELLEK, exist_ok=True)
-                    with open(SUSTURULAN, "w") as f:
-                        json.dump(sorted(set(eski) | set(liste)), f)
+            oynaticilari_duraklat()          # yalnızca ‘duraklat’ denir; hiçbir programın sesi kısılmaz
         except Exception as h:
             print("medya duraklatılamadı:", h, flush=True)
     threading.Thread(target=is_, daemon=True).start()
@@ -1093,6 +1074,9 @@ class Ekran:
 
     def saniye(self):
         self.e_saat.set_text(time.strftime("%H:%M"))
+        self.onarim_sayac = getattr(self, "onarim_sayac", 0) + 1
+        if self.onarim_sayac % 10 == 3:          # önceki sürümlerin kıstığı sesleri geri aç (10 saniyede bir, kısa süren bir denetim)
+            threading.Thread(target=kisik_sesleri_ac, daemon=True).start()
         kalan = self.sayac_kalan()
         if kalan is not None and self.durum.get("k", True):
             self.e_tarih.set_text("Kalan süre  " + self.sayac_yazisi(kalan) if kalan > 0 else "SÜRE BİTTİ")
