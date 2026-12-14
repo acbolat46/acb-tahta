@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.9.1"
+SURUM = "0.10.0"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -216,6 +216,135 @@ def oynaticilari_duraklat():
     elif shutil.which("playerctl"):
         _calistir(["playerctl", "-a", "pause"], 3)
     return adlar
+
+
+# ---------- sesli duyuru (anons) ----------
+ANONS = {"no": 0, "iptal": 0, "surec": None, "eski": None}     # eski: anonstan önceki (sessiz mi, ses düzeyi)
+
+
+def _c(komut, sure=4):
+    """Çıktısı okunacak komutlar İngilizce çalıştırılır (pactl çıktısı dile göre değişir)."""
+    try:
+        return subprocess.run(komut, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=sure,
+                              env=dict(os.environ, LC_ALL="C", LANG="C")).stdout.decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+def calan_oynaticilar():
+    """O an gerçekten çalan oynatıcılar (anons bitince yalnızca bunlar sürdürülür)."""
+    if not shutil.which("dbus-send"):
+        return []
+    cikti = _calistir(["dbus-send", "--session", "--dest=org.freedesktop.DBus", "--type=method_call", "--print-reply",
+                       "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames"])
+    calan = []
+    for ad in re.findall(r'"(org\.mpris\.MediaPlayer2\.[^"]+)"', cikti):
+        d = _calistir(["dbus-send", "--session", "--dest=" + ad, "--type=method_call", "--print-reply", "--reply-timeout=1500",
+                       "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties.Get",
+                       "string:org.mpris.MediaPlayer2.Player", "string:PlaybackStatus"], 3)
+        if '"Playing"' in d:
+            calan.append(ad)
+    return calan
+
+
+def oynaticiya(ad, komut):
+    _calistir(["dbus-send", "--session", "--dest=" + ad, "--type=method_call", "--print-reply", "--reply-timeout=2000",
+               "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player." + komut], 3)
+
+
+def zil_dosyasi():
+    """Anonstan önce çalan iki notalı uyarı sesi; ilk kullanımda üretilir."""
+    yol = os.path.join(ONBELLEK, "anons-zili.wav")
+    if not os.path.exists(yol):
+        import wave, struct
+        os.makedirs(ONBELLEK, exist_ok=True)
+        hiz, veri = 22050, []
+        for frekans, sure in ((659.25, 0.55), (523.25, 0.85)):
+            n = int(hiz * sure)
+            for i in range(n):
+                zarf = min(1.0, i / (hiz * 0.01)) * math.exp(-3.2 * i / n)
+                veri.append(int(15000 * zarf * (math.sin(2 * math.pi * frekans * i / hiz) + 0.3 * math.sin(4 * math.pi * frekans * i / hiz))))
+        with wave.open(yol + ".yeni", "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(hiz)
+            w.writeframes(struct.pack("<%dh" % len(veri), *[max(-32767, min(32767, v)) for v in veri]))
+        os.replace(yol + ".yeni", yol)
+    return yol
+
+
+def _oynat(dosya, benim):
+    for komut in (["paplay", dosya], ["aplay", "-q", dosya], ["mpv", "--no-video", "--really-quiet", dosya]):
+        if not shutil.which(komut[0]):
+            continue
+        try:
+            p = subprocess.Popen(komut, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            continue
+        ANONS["surec"] = p
+        try:
+            p.wait(timeout=90)
+        except Exception:
+            p.kill()
+        ANONS["surec"] = None
+        return True
+    return False
+
+
+def anons_cal(yol, yinele, kilitli_mi):
+    """Sesli duyuru: çalan video/ses duraklatılır, tahtanın sesi kısıksa geçici olarak açılır, uyarı zili ve anons çalınır,
+    sonra ses ayarı eski hâline döner ve (tahta açıksa) duraklatılanlar sürdürülür."""
+    ANONS["no"] += 1
+    benim = ANONS["no"]
+
+    def gecerli():
+        return benim == ANONS["no"] and ANONS["iptal"] < benim       # yenisi gelmedi, duyuru kaldırılmadı
+
+    def is_():
+        calan, pactl = [], bool(shutil.which("pactl"))
+        try:
+            calan = calan_oynaticilar()
+            for ad in calan:
+                oynaticiya(ad, "Pause")
+            if pactl:
+                if ANONS["eski"] is None:        # art arda anonslarda ilk andaki ayar saklanır, en sonda ona dönülür
+                    m = re.search(r"(\d+)%", _c(["pactl", "get-sink-volume", "@DEFAULT_SINK@"]))
+                    ANONS["eski"] = ("yes" in _c(["pactl", "get-sink-mute", "@DEFAULT_SINK@"]).lower(), int(m.group(1)) if m else None)
+                sessiz, duzey = ANONS["eski"]
+                if sessiz:
+                    _calistir(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"], 3)
+                if duzey is not None and duzey < 70:
+                    _calistir(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "80%"], 3)
+            for k, dosya in enumerate([zil_dosyasi()] + [yol] * max(1, min(int(yinele), 3))):
+                if not gecerli():
+                    break
+                if k >= 2:
+                    time.sleep(0.9)              # yineleme öncesi kısa ara
+                    if not gecerli():
+                        break
+                _oynat(dosya, benim)
+        except Exception as h:
+            print("anons çalınamadı:", h, flush=True)
+        finally:
+            if benim == ANONS["no"]:             # yeni bir anons başlamadıysa ses ayarı eski hâline döner
+                eski, ANONS["eski"] = ANONS["eski"], None
+                if pactl and eski:
+                    if eski[1] is not None and eski[1] < 70:
+                        _calistir(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % eski[1]], 3)
+                    if eski[0]:
+                        _calistir(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"], 3)
+                if not kilitli_mi():
+                    for ad in calan:
+                        oynaticiya(ad, "Play")
+    threading.Thread(target=is_, daemon=True).start()
+
+
+def anons_durdur():
+    ANONS["iptal"] = ANONS["no"]
+    p = ANONS["surec"]
+    if p is not None:
+        try:
+            p.terminate()
+        except Exception:
+            pass
 
 
 def kisik_sesleri_ac():
@@ -717,6 +846,8 @@ class Ekran:
             if self.duyuru_pencere is not None:
                 self.duyuru_pencere.destroy()
                 self.duyuru_pencere = None
+            if self.duyuru_no is not None:
+                anons_durdur()
             self.duyuru_no = None
             return
         acil = bool(dy.get("acil"))
@@ -724,7 +855,10 @@ class Ekran:
             self.duyuru_ses_zaman = time.time()
             self.ses("alarm-clock-elapsed")
         elif not acil and self.duyuru_no != dy.get("id"):
-            self.ses("message")
+            if dy.get("ses") and os.path.exists(str(dy["ses"])):
+                anons_cal(str(dy["ses"]), dy.get("yinele", 2), lambda: bool(self.durum.get("k", True)))
+            else:
+                self.ses("message")
         if kilit_gorunur:
             if self.duyuru_pencere is not None:
                 self.duyuru_pencere.destroy()

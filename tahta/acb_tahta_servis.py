@@ -5,7 +5,7 @@ import subprocess, shlex, shutil, stat, struct, pwd, urllib.request, urllib.pars
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.9.1"
+SURUM = "0.10.0"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -522,6 +522,30 @@ class Servis:
                 except Exception:
                     pass
 
+    def anons_hazirla(self, d, ses, yinele, sn):
+        """Sunucuda seslendirilmiş duyuruyu indirir; indirilemezse duyuru yalnızca yazılı gösterilir."""
+        try:
+            sha = str(ses.get("sha", ""))
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                raise ValueError("geçersiz özet")
+            dizin = f"{VERI}/gorsel"
+            os.makedirs(dizin, exist_ok=True)
+            yol = f"{dizin}/anons-{sha[:16]}.wav"
+            if not os.path.exists(yol):
+                self.m_dosya(ses.get("fid"), sha, yol)
+                os.chmod(yol, 0o644)
+            for ad in os.listdir(dizin):         # eski anonslar birikmesin
+                eski = os.path.join(dizin, ad)
+                if ad.startswith("anons-") and eski != yol and time.time() - os.path.getmtime(eski) > 86400:
+                    os.unlink(eski)
+            d = dict(d, ses=yol, yinele=max(1, min(int(yinele), 3)))
+            gunluk("Sesli duyuru -", d["metin"][:60])
+        except Exception as h:
+            gunluk("Sesli duyurunun sesi alınamadı, yalnızca yazı gösteriliyor:", h)
+        d["bitis"] = time.time() + sn
+        self.duyuru = d
+        self.yayinla()
+
     def m_dosya(self, fid, sha, hedef):
         """Sunucudaki dosyayı diske indirir, özetini doğrular."""
         if not re.fullmatch(r"[\w\-]{1,80}", str(fid)):
@@ -620,7 +644,13 @@ class Servis:
                 sn = max(10, min(int(x.get("sn", 60)), 1800))
             except Exception:
                 sn = 60
-            self.duyuru = {"id": secrets.token_hex(4), "metin": metin, "acil": bool(x.get("acil")), "bitis": time.time() + sn}
+            d = {"id": secrets.token_hex(4), "metin": metin, "acil": bool(x.get("acil")), "bitis": time.time() + sn}
+            ses = x.get("ses")
+            if isinstance(ses, dict) and not d["acil"] and self.a.get("sunucu"):
+                # sesli duyuru: ses dosyası inince yazı ve ses birlikte başlar
+                threading.Thread(target=self.anons_hazirla, args=(d, ses, x.get("yinele", 2), sn), daemon=True).start()
+                return
+            self.duyuru = d
             gunluk("ACİL DURUM YAYINI" if self.duyuru["acil"] else "Duyuru", "-", metin[:60])
         else:
             self.duyuru = None
