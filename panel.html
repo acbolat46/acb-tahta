@@ -170,6 +170,10 @@ async function panelGoster() {
       <div class="sira" style="margin-top:10px"><span class="not" style="margin:0">Ekranda kalsın:</span>
         <select id="duyuruSn"><option value="60">1 dakika</option><option value="300">5 dakika</option><option value="900">15 dakika</option></select>
         <button id="duyuruGonder">Duyuruyu gönder</button><button class="ikincil" id="duyuruKaldir">Duyuruyu kaldır</button></div>
+      <div id="sesliKutu" style="display:none;margin-top:12px">
+        <div class="sira"><button id="duyuruSesli">🔊 Sesli duyuru gönder</button><button class="ikincil" id="duyuruDinle">Önce dinle</button></div>
+        <p class="not">Sesli duyuruda tahta önce bir uyarı zili çalar, sonra yazdığınızı <b>iki kez sesli okur</b>; yazı da ekranda görünür. Tahtanın sesi kısıksa anons süresince açılır, oynayan video anons bitene kadar durur. Bir isim yanlış okunuyorsa okunduğu gibi yazıp “Önce dinle” ile deneyin.</p>
+      </div>
       <p class="not">Seçili tahtalarda (seçim yoksa hepsinde) görünür. Açık tahtada öğretmen “Tamam, gördüm” diyerek kapatabilir.</p>
       <label style="margin-top:16px">Acil durumda tahtalarda yazacak yazı</label>
       <input type="text" id="acilMetin" maxlength="300" value="ACİL DURUM! Öğretmeninizin yönlendirmesiyle binayı sakin şekilde boşaltın.">
@@ -293,6 +297,18 @@ async function panelGoster() {
   $("#dgKapat").onclick = ev => ikiAdim(ev.target, "dgKapat", "Emin misiniz? Süren aktarımlar durur", () => komut("dagit-iptal", {}, "*"));
   $("#sgYukle").onclick = e => ikiAdim(e.currentTarget, "sgyukle", "Emin misiniz? Ders dışı saat mi? Tekrar dokunun", () => komut("sistem-guncelle", { sonra: $("#sgSonra").value }));
   $("#duyuruGonder").onclick = () => { const m = $("#duyuruMetin").value.trim(); if (!m) return bildir("Önce duyuruyu yazın"); komut("duyuru", { metin: m, sn: +$("#duyuruSn").value }); };
+  const mesgul = async (dugme, yazi, is_) => { const asil = dugme.textContent; dugme.disabled = true; dugme.textContent = yazi; try { await is_(); } finally { dugme.disabled = false; dugme.textContent = asil; } };
+  $("#duyuruSesli").onclick = ev => { const m = $("#duyuruMetin").value.trim(); if (!m) return bildir("Önce duyuruyu yazın");
+    mesgul(ev.target, "Seslendiriliyor…", () => komut("duyuru", { metin: m, sn: +$("#duyuruSn").value, sesli: true })); };
+  $("#duyuruDinle").onclick = ev => { const m = $("#duyuruMetin").value.trim(); if (!m) return bildir("Önce duyuruyu yazın");
+    mesgul(ev.target, "Hazırlanıyor…", async () => {
+      try {
+        const r = await fetch(API + "/v1/o/ses", { method: "POST", headers: { Authorization: "Bearer " + token }, body: JSON.stringify({ metin: m }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).hata || "Seslendirme yapılamadı.");
+        if (onDinleme) { onDinleme.pause(); URL.revokeObjectURL(onDinleme.src); }
+        onDinleme = new Audio(URL.createObjectURL(await r.blob())); await onDinleme.play();
+      } catch (h) { bildir(h.message || "Ses çalınamadı."); }
+    }); };
   $("#duyuruKaldir").onclick = () => komut("duyuru-kapat");
   $("#acilBaslat").onclick = e => ikiAdim(e.currentTarget, "acilyayin", "Emin misiniz? Başlatmak için tekrar dokunun", () => {
     const m = $("#acilMetin").value.trim(); if (!m) return bildir("Acil durum yazısı boş olamaz");
@@ -332,7 +348,7 @@ function ikiAdim(el, anahtar, uyari, is) {
   onay[anahtar] = true; const eski = el.textContent; el.dataset.asil = eski; el.textContent = uyari;
   setTimeout(() => { if (onay[anahtar]) { delete onay[anahtar]; if (el.isConnected) el.textContent = eski; } }, 4000);
 }
-let dgKaynak = "", dgKlasor = "", dgIstendi = 0, dgSecenek = "";
+let dgKaynak = "", dgKlasor = "", dgIstendi = 0, dgSecenek = "", onDinleme = null;
 const boyutYaz = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
 const dagitabilir = t => t.acik && surumKarsilastir(t.v, "0.9.0") >= 0;
 /* Tahtadan tahtaya klasör dağıtımı bölümü: kaynak seçimi, klasör listesi ve süren aktarımların durumu. */
@@ -415,6 +431,7 @@ function listeCiz() {
       : "Bekleyen sistem güncellemesi görünmüyor. Tahtalar günde bir kez kendiliğinden denetler.";
   }
   dagitCiz();
+  if ($("#sesliKutu")) $("#sesliKutu").style.display = okul && okul.ses ? "" : "none";
   if (!tahtalar.length) { liste.innerHTML = `<div class="not">Henüz tahta yok. “Diğer işlemler” altından kurulum paketini indirip tahtalara kurun.</div>`; return; }
   liste.innerHTML = tahtalar.map(t => {
     const rozet = !t.acik ? `<span class="rozet yok">Kapalı</span>` : t.g ? `<span class="rozet yayin">Güncelleme: ${kacis(t.g)}</span>` : t.y ? `<span class="rozet yayin">Yayında</span>` : t.k ? `<span class="rozet kilitli">Kilitli</span>` : `<span class="rozet acik">Açık</span>` + (t.kim ? `<div class="not" style="margin:6px 0 0;font-size:13px">${kacis(t.kim)} · ${new Date(t.acilis * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</div>` : "");
@@ -635,7 +652,7 @@ async function paketIndir() {
 /* ---------- kayıtlar ---------- */
 async function kayitlariGoster() {
   try {
-    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi", acil: "Acil durum yayını başlattı", "sistem-guncelle": "Sistem güncellemesi başlattı", dagit: "Klasör dağıttı" };
+    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi", acil: "Acil durum yayını başlattı", "sistem-guncelle": "Sistem güncellemesi başlattı", dagit: "Klasör dağıttı", anons: "Sesli duyuru gönderdi" };
     $("#kayitlar").innerHTML = !k.length ? `<p class="not">Son 7 günde kayıt yok.</p>` :
       `<table><tr><th>Zaman</th><th>Tahta</th><th>Kim</th><th>İşlem</th></tr>` +
       k.map(x => `<tr><td>${new Date(x.zaman * 1000).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td><td>${kacis(x.tahta)}</td><td>${kacis(x.kim)}</td><td>${ad[x.eylem] || kacis(x.eylem)}</td></tr>`).join("") + `</table>`;
