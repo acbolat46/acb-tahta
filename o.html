@@ -104,13 +104,27 @@ async function ac(tahta, n) {
     </div>
     <button class="tehlike" id="kilitle" style="display:none">Dersim bitti, tahtayı kilitle</button>`;
   kart("⏳", "Tahta açılıyor…", `<p class="not" id="tahtaAd"></p>` + yedek);
+  /* Tahta bazen geç yanıt verir (yeni açılmıştır, okul interneti yavaştır). İlk denemede yanıt gelmezse bir kez daha
+     beklenir; yine gelmezse kod gösterilir ama arka planda birkaç kez daha bakılır: tahta bu arada açıldıysa ekran düzelir. */
+  let denemeNo = 0;
+  const acildiGoster = () => { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px"; };
+  async function arkadaBak(benim, kalan) {
+    if (benim !== denemeNo || kalan <= 0) return;
+    await new Promise(r => setTimeout(r, 8000));
+    if (benim !== denemeNo) return;
+    try { const j = await api("ac", { token, tahta, n, bekle: 5 }); if (benim !== denemeNo) return; if (j.acildi) return acildiGoster(); } catch (e) { return; }
+    arkadaBak(benim, kalan - 1);
+  }
   async function dene() {
+    const benim = ++denemeNo;
     $("#simge").textContent = "⏳"; $("#durum").textContent = "Tahta açılıyor…"; $("#tekrar").style.display = "none";
     try {
-      const j = await api("ac", { token, tahta, n });
+      let j = await api("ac", { token, tahta, n });
       $("#tahtaAd").textContent = j.tahta; $("#kod").textContent = j.kod;
-      if (j.acildi) { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px"; }
-      else { $("#simge").textContent = "⌨️"; $("#durum").textContent = "Tahta yanıt vermedi"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; }
+      if (!j.acildi) { $("#durum").textContent = "Tahta geç yanıt veriyor, bekleniyor…"; j = await api("ac", { token, tahta, n }); }
+      if (benim !== denemeNo) return;
+      if (j.acildi) acildiGoster();
+      else { $("#simge").textContent = "⌨️"; $("#durum").textContent = "Tahta yanıt vermedi"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; arkadaBak(benim, 4); }
     } catch (e) {
       if (e.kod === 401) { token = null; try { localStorage.removeItem("acbogretmen"); } catch (h) {} return tanimsiz(e.message); }
       $("#simge").textContent = e.kod ? "⚠️" : "📵"; $("#durum").textContent = e.kod ? "Açılamadı" : "İnternet yok";
