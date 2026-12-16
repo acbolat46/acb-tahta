@@ -439,7 +439,7 @@ function listeCiz() {
       : t.sg > 0 ? `<div class="not" style="margin:6px 0 0;font-size:13px">${t.sg} sistem güncellemesi var</div>` : "";
     const ak = t.acik && t.ak, aktar = !ak ? "" : `<div class="not" style="margin:6px 0 0;font-size:13px;color:${ak.d === "hata" ? "#ff8a8a" : "#ffd166"}">Klasör: ${ak.r === "sun" ? "paylaşıyor" : ak.d === "bitti" ? "tamamlandı" : ak.d === "hata" ? "hata" : ak.d === "iptal" ? "durduruldu" : "%" + ak.y}</div>`;
     const sil = t.acik ? "" : `<div style="margin-top:8px"><button class="ikincil kucuk" data-sil="${kacis(t.id)}">Listeden sil</button></div>`;
-    return `<div class="kart tahta ${secili.has(t.id) ? "secili" : ""}" data-k="${kacis(t.id)}"><div class="isaret"></div><div class="ad">${kacis(t.ad)}</div>${rozet}${sistem}${aktar}${sil}</div>`;
+    return `<div class="kart tahta ${secili.has(t.id) ? "secili" : ""}" data-k="${kacis(t.id)}"><div class="isaret"></div><div class="ad">${kacis(t.ad)}</div>${rozet}${sistem}${aktar}${sil}${t.v ? `<div class="surumYazi" style="margin-top:6px;font-size:11px;color:#7f8fa3">sürüm ${kacis(t.v)}</div>` : ""}</div>`;
   }).join("");
   liste.querySelectorAll(".tahta").forEach(el => el.onclick = ev => {
     if (ev.target.dataset.sil) return ikiAdim(ev.target, "sil" + ev.target.dataset.sil, "Emin misiniz?", async () => { try { await api(`tahta/${ev.target.dataset.sil}/sil`, {}); yenile(); } catch (e) { bildir(e.message); } });
