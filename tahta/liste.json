@@ -1,5 +1,5 @@
 {
- "surum": "0.10.0",
+ "surum": "0.10.1",
  "dosyalar": [
   {
    "ad": "ACB Tahta Kur.desktop",
@@ -9,12 +9,12 @@
   {
    "ad": "acb_tahta_ekran.py",
    "calisir": false,
-   "sha": "20f3ae9c2b218d4a96962fc2012aa3cbfa0f0cb11d76bcb8422abffa6be92c76"
+   "sha": "ee002572e8b5d1ef7f5fecd635b61036118b15429988835035d64642f2f690a5"
   },
   {
    "ad": "acb_tahta_servis.py",
    "calisir": false,
-   "sha": "ecfe6ad300bb441f71cbbbd76002f7adb0c8eb529ef47c154a3f54b267181ce3"
+   "sha": "1c3c5e49ad139dd4b36031377de56d1093d2d8e4fc95353ad05c074910c8d2a7"
   },
   {
    "ad": "guncelle.py",
@@ -42,6 +42,6 @@
    "sha": "0e419816f4e292121928438bc92536c21ccb01a59df65b39dca58d98b02531f3"
   }
  ],
- "v": "{\"surum\":\"0.10.0\",\"dosyalar\":[{\"ad\":\"ACB Tahta Kur.desktop\",\"calisir\":true,\"sha\":\"ae2fca8c46a36734836535b762cc4dc7a82c109f8e8655df185aa73fe09a5a52\"},{\"ad\":\"acb_tahta_ekran.py\",\"calisir\":false,\"sha\":\"20f3ae9c2b218d4a96962fc2012aa3cbfa0f0cb11d76bcb8422abffa6be92c76\"},{\"ad\":\"acb_tahta_servis.py\",\"calisir\":false,\"sha\":\"ecfe6ad300bb441f71cbbbd76002f7adb0c8eb529ef47c154a3f54b267181ce3\"},{\"ad\":\"guncelle.py\",\"calisir\":false,\"sha\":\"493107ee5de89c6692d3879576b6052e903bae1b83ecabb9a430c22ac05f9309\"},{\"ad\":\"kaldir.sh\",\"calisir\":true,\"sha\":\"601022300a51852b6c9590742cbebefd4002df35226483abf410901f6203a89d\"},{\"ad\":\"kur-cift-tikla.sh\",\"calisir\":true,\"sha\":\"fa6254d0f8b5ddd659c941a9ef04155ebe257b0b42a99616fc955e24d46e909c\"},{\"ad\":\"kur.py\",\"calisir\":false,\"sha\":\"697f270af1f91d94af757870383447882e98b5c2a36e6f68c755e021ddf8a421\"},{\"ad\":\"kur.sh\",\"calisir\":true,\"sha\":\"0e419816f4e292121928438bc92536c21ccb01a59df65b39dca58d98b02531f3\"}]}",
- "i": "EKQDLDdYXjUWaINiVdHa9jsNVCkGFVN5A7VhAIWt2SSOwtEosxgmi-ovPrrFVkPc28WRfSmer5dctkXdyvAlQXRu4myjZCJE9yfJZnczQSvdi9P0q_X2Kb9YGkSkYsvGz-k017rJQSDtYlEozQHRtDvviJw8ExwAeL63ElBjkjZsOPl5_zkk7QwjUa6v9fjVGuxa0XyP0bbpVIrrQwTJ0RMEYk_YqsW1s_dxmEs99OEG3OJ2CKd60948yBY_hIJ3CFCpmm5SiP6eQz8tW7rHZ-FJK4JeSn5_63_JlpH5ddMqArlUjtKHlQlIzBaGlZ3FCkQ-NZAJub88pyGfzrqC2g"
+ "v": "{\"surum\":\"0.10.1\",\"dosyalar\":[{\"ad\":\"ACB Tahta Kur.desktop\",\"calisir\":true,\"sha\":\"ae2fca8c46a36734836535b762cc4dc7a82c109f8e8655df185aa73fe09a5a52\"},{\"ad\":\"acb_tahta_ekran.py\",\"calisir\":false,\"sha\":\"ee002572e8b5d1ef7f5fecd635b61036118b15429988835035d64642f2f690a5\"},{\"ad\":\"acb_tahta_servis.py\",\"calisir\":false,\"sha\":\"1c3c5e49ad139dd4b36031377de56d1093d2d8e4fc95353ad05c074910c8d2a7\"},{\"ad\":\"guncelle.py\",\"calisir\":false,\"sha\":\"493107ee5de89c6692d3879576b6052e903bae1b83ecabb9a430c22ac05f9309\"},{\"ad\":\"kaldir.sh\",\"calisir\":true,\"sha\":\"601022300a51852b6c9590742cbebefd4002df35226483abf410901f6203a89d\"},{\"ad\":\"kur-cift-tikla.sh\",\"calisir\":true,\"sha\":\"fa6254d0f8b5ddd659c941a9ef04155ebe257b0b42a99616fc955e24d46e909c\"},{\"ad\":\"kur.py\",\"calisir\":false,\"sha\":\"697f270af1f91d94af757870383447882e98b5c2a36e6f68c755e021ddf8a421\"},{\"ad\":\"kur.sh\",\"calisir\":true,\"sha\":\"0e419816f4e292121928438bc92536c21ccb01a59df65b39dca58d98b02531f3\"}]}",
+ "i": "FC_c1Q3dZWmZCyN7KsoZYBeUmvRdbOuO4YrLPlUSIfbYQq6z6q6WqMN_QHxku2_L0a_GtSQmIi4jKXaoZLxifgitSJd_iuS4XN_foTv0DhRPm4pJiE-Ghb5Y4uNH3Rvn4kcSkO7SR8bqt4KilgRg0CUJx3CD6JZs_4KHpwQg59GshOJ-eHGWLCeBwiLa9zqogCSZVcyou10T_kGmqSjRUKl_QbniSwiQ3bSOHFU-bv-YpoZb2BD4T_Ybu4GcJLdYYA-wrTI0u2FBU0xro8tG8aHNgw8aeB1Qu1OtUZsqXrClp5POmL7E8A4LRGdolSjZ9a3vGEyeZf67_hGEiNs-8A"
 }

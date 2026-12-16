@@ -5,7 +5,7 @@ import subprocess, shlex, shutil, stat, struct, pwd, urllib.request, urllib.pars
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.10.0"
+SURUM = "0.10.1"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -193,6 +193,9 @@ def klasor_dokumu(kok):
 
 def boyut_yazisi(b):
     return "%.1f GB" % (b / 1e9) if b >= 1e9 else "%d MB" % max(1, round(b / 1e6))
+
+
+ACILIS_NO = secrets.token_hex(4)          # programın bu çalışmasının kimliği: durum sıra numaraları bununla birlikte anlamlıdır
 
 
 class AktarimHatasi(Exception):
@@ -458,14 +461,18 @@ class Servis:
 
     def m_dinle_bir(self, bekle):
         """Sunucuya durumu bildirir, bekleyen komutları ve değişen ayarı alır."""
+        kl = self.klasorler
         with self.m_kilit:
             son, ayar_no = self.m_son, self.m_ayar_no
-        kl = self.klasorler
+            # Durum, sıra numarasıyla birlikte tek adımda alınır. İki bildirim aynı anda yoldaysa (uzun bekleme + anlık
+            # bildirim) sunucu hangisinin daha yeni olduğunu bu numaradan anlar; eskisi yenisinin üstüne yazamaz.
+            self.m_sira = getattr(self, "m_sira", 0) + 1
+            durum = {"k": self.kilitli and self.etkin(), "y": bool(self.yayin), "v": SURUM,
+                     "g": self.guncelleme, "ip": yerel_ip(), "sg": self.sg_sayi, "sd": self.sg_durum,
+                     "ak": self.aktarim_ozeti(), "kl": kl, "ds": self.m_sira, "bs": ACILIS_NO}
         j = self.m_istek("/v1/t/dinle", {
             "id": self.tid, "anahtar": self.a["anahtar"], "son": son, "ayar": ayar_no, "bekle": bekle,
-            "durum": {"k": self.kilitli and self.etkin(), "y": bool(self.yayin), "v": SURUM,
-                      "g": self.guncelleme, "ip": yerel_ip(), "sg": self.sg_sayi, "sd": self.sg_durum,
-                      "ak": self.aktarim_ozeti(), "kl": kl}}, bekle + 15)
+            "durum": durum}, bekle + 15)
         if kl is not None and self.klasorler is kl:
             self.klasorler = None                # liste panele ulaştı; yeniden istenene kadar gönderilmez
         with self.m_kilit:
@@ -476,10 +483,15 @@ class Servis:
             else:
                 if int(j.get("no", 0)) < self.m_son:
                     self.m_son = 0               # sunucu yeniden başlamış, sayaç sıfırlanmış
+                yeni_komut = False
                 for k in j.get("komutlar", []):
                     if int(k.get("no", 0)) > self.m_son:
                         self.m_son = int(k["no"])
                         self.kuyruk.put(("m-komut", k))
+                        yeni_komut = True
+                if yeni_komut:
+                    j["_islendi"] = threading.Event()
+                    self.kuyruk.put(("m-islendi", j["_islendi"]))
             if isinstance(j.get("ayar"), dict) and j["ayar"].get("no") != self.m_ayar_no:
                 self.m_ayar_no = j["ayar"].get("no", 0)
                 self.kuyruk.put(("m-ayar", j["ayar"]))
@@ -495,9 +507,13 @@ class Servis:
         red = 0
         while True:
             try:
-                self.m_dinle_bir(0 if self.m_ilk else DINLE_SURE)
+                j = self.m_dinle_bir(0 if self.m_ilk else DINLE_SURE)
                 self.m_ag(True)
                 red = 0
+                # Komut geldiyse (ör. "aç") uygulanmasını bekle: bir sonraki istek tahtanın YENİ durumunu taşısın.
+                # Beklenmezse eski durum ("kilitli") anlık bildirimin ardından sunucuya ulaşıp doğru bilgiyi ezebilir.
+                if j.get("_islendi") is not None:
+                    j["_islendi"].wait(3)
             except urllib.error.HTTPError as h:
                 # 401: sunucu bu tahtayı tanımıyor (panelden silinmiş ya da aynı adla başka tahta kurulmuş).
                 # Üst üste üç kez olursa tahta kilitlenmeyi bırakır; yeniden kurulana kadar normal açılır.
@@ -520,7 +536,10 @@ class Servis:
                 try:
                     self.m_dinle_bir(0)
                 except Exception:
-                    pass
+                    # bildirim sunucuya ulaşmadı (anlık ağ kesintisi): kaybolmasın, az sonra yeniden denensin
+                    self.durum_gonder = True
+                    time.sleep(1 if TEST else 2)
+                    self.uyan.set()
 
     def anons_hazirla(self, d, ses, yinele, sn):
         """Sunucuda seslendirilmiş duyuruyu indirir; indirilemezse duyuru yalnızca yazılı gösterilir."""
@@ -1247,6 +1266,8 @@ class Servis:
         tur = o[0]
         if tur == "komut":
             self.isle_komut(o[1])
+        elif tur == "m-islendi":
+            o[1].set()
         elif tur == "m-komut":
             self.m_komut(o[1])
         elif tur == "m-ayar":

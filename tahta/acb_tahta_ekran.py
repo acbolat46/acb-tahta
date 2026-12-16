@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.10.0"
+SURUM = "0.10.1"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
