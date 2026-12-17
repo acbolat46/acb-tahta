@@ -20,6 +20,9 @@
   button.tehlike { background:#d2554d; } button.ikincil { background:#2a4660; }
   .uyari { background:#4a3a14; border:1px solid #8a6d1f; color:#ffe2a6; border-radius:12px; padding:12px 14px; font-size:16px; margin-bottom:14px; text-align:left; }
   .hata { color:#ffb4ad; font-weight:600; min-height:26px; margin-top:8px; }
+  select { width:100%; font:inherit; font-size:20px; padding:14px; border-radius:12px; border:1px solid #2a4660; background:#0f1c28; color:#fff; box-sizing:border-box; margin-bottom:10px; }
+  .not.kucuk { font-size:14px; opacity:.8; } .sifreKutu { border-top:1px solid #2a4660; margin-top:16px; padding-top:6px; } .sifreKutu input { margin-bottom:8px; }
+  .kucukDugme { font-size:16px; padding:10px; margin-top:14px; opacity:.85; }
   .araclar { margin-top:18px; text-align:left; } .araclar h3 { font-size:15px; color:#8fa6b8; margin:18px 0 0; font-weight:600; text-transform:uppercase; letter-spacing:.5px; }
   .buyuk { display:block; text-align:center; font-size:21px; font-weight:700; border-radius:12px; padding:16px; color:#fff; background:#2f80c9; margin-top:10px; cursor:pointer; }
   .buyuk.ikincil { background:#2a4660; } .buyuk input { display:none; }
@@ -40,8 +43,26 @@ const icerik = $("#icerik");
 const kacis = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let API = "https://api.acbtahta.com";
 try { API = localStorage.getItem("acbapi") || API; } catch (e) {}
-let token = null;
-try { token = localStorage.getItem("acbogretmen"); } catch (e) {}
+/* Telefonun tanımı tarayıcıda saklanır: hem yerel depoda hem çerezde (biri silinirse öteki kalır). */
+const CEREZ = "acbogretmen";
+function tanimOku() {
+  let t = null;
+  try { t = localStorage.getItem("acbogretmen"); } catch (e) {}
+  if (!t) { try { const m = document.cookie.match(/(?:^|; )acbogretmen=([\w\-]+)/); if (m) t = m[1]; } catch (e) {} }
+  return t || null;
+}
+/** Tanımı saklar; tarayıcı gerçekten sakladıysa true döner (çerezler kapalıysa ya da depo yasaksa false). */
+function tanimSakla(t) {
+  try { localStorage.setItem("acbogretmen", t); } catch (e) {}
+  try { document.cookie = CEREZ + "=" + t + "; Max-Age=34560000; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : ""); } catch (e) {}
+  return tanimOku() === t;
+}
+function tanimSil() {
+  try { localStorage.removeItem("acbogretmen"); } catch (e) {}
+  try { document.cookie = CEREZ + "=; Max-Age=0; Path=/"; } catch (e) {}
+}
+let token = tanimOku();
+if (token) tanimSakla(token);          // eksik kalan kopya tamamlanır
 
 async function api(yol, veri) {
   const r = await fetch(API + "/v1/g/" + yol, { method: "POST", body: JSON.stringify(veri) });
@@ -57,17 +78,66 @@ function kart(simge, durum, govde) {
 }
 const UC_ADIM = `<div class="adim"><b>1.</b> Kamerayı açın<br><b>2.</b> Tahtadaki karekoda tutun<br><b>3.</b> Çıkan yazıya dokunun</div>`;
 
-function tanimsiz(mesaj) {
-  kart("🔑", "Bu telefon tanımlı değil", `<p class="not">${kacis(mesaj || "Okul yöneticinizden tanımlama karekodunu göstermesini isteyin; telefonunuzun kamerasıyla okutmanız yeterli.")}</p>`);
+const SAKLAMIYOR = `<div class="uyari"><b>Dikkat:</b> Bu tarayıcı telefonun tanımını <b>saklamıyor</b>; sayfayı kapatınca tanım silinecek.<br><br>
+  • <b>Gizli sekmedeyseniz</b> normal sekmeye geçin.<br>• iPhone: Ayarlar → Safari → <b>Tüm Çerezleri Engelle</b> kapalı olmalı.<br>• Android: karekodu <b>Chrome</b> ile açın.<br><br>Sonra karekodu yeniden okutun.</div>`;
+const SIK = `<p class="not kucuk">Bu yazıyı sık görüyorsanız tarayıcınız gizli sekmede olabilir ya da kapanırken verileri siliyordur.</p>`;
+
+/** Tanımsız telefon. Tahta biliniyorsa ve o okulda yedek şifresi olan öğretmenler varsa, şifreyle yeniden tanımlama sunulur. */
+async function tanimsiz(mesaj, tahta, n) {
+  const yonetici = `<p class="not">${kacis(mesaj || "Okul yöneticinizden tanımlama karekodunu göstermesini isteyin; telefonunuzun kamerasıyla okutmanız yeterli.")}</p>`;
+  kart("🔑", "Bu telefon tanımlı değil", yonetici + SIK);
+  if (!tahta) return;
+  let adlar = [];
+  try { adlar = (await api("adlar", { tahta })).adlar || []; } catch (e) { return; }
+  if (!adlar.length || token) return;
+  kart("🔑", "Bu telefon tanımlı değil", `<p class="not">Daha önce <b>yedek şifre</b> belirlediyseniz adınızı seçip şifrenizi yazın:</p>
+    <select id="kAd"><option value="">Adınızı seçin…</option>${adlar.map(a => `<option value="${a.id}">${kacis(a.ad)}</option>`).join("")}</select>
+    <input id="kSifre" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Şifreniz">
+    <button id="kTamam">Tahtayı aç</button><div class="hata" id="hata"></div>
+    <p class="not kucuk">Şifreniz yoksa ya da unuttuysanız okul yöneticinizden tanımlama karekodunu isteyin.</p>` + SIK);
+  const gonder = async () => {
+    const id = $("#kAd").value, sifre = $("#kSifre").value.trim();
+    if (!id) { $("#hata").textContent = "Adınızı seçin."; return; }
+    if (!/^\d{4,6}$/.test(sifre)) { $("#hata").textContent = "Şifrenizi yazın."; return; }
+    $("#kTamam").disabled = true;
+    try {
+      const j = await api("kurtar", { tahta, id: +id, sifre });
+      token = j.token; const saklandi = tanimSakla(token);
+      $("#kim").textContent = j.ad;
+      if (!saklandi) uyariGoster = true;
+      ac(tahta, n);
+    } catch (e) { $("#hata").textContent = e.kod ? e.message : "İnternet yok. Telefonunuzun internetini kontrol edin."; const b = $("#kTamam"); if (b) b.disabled = false; }
+  };
+  $("#kTamam").onclick = gonder;
+  $("#kSifre").onkeydown = e => { if (e.key === "Enter") gonder(); };
+}
+let uyariGoster = false;
+
+/** Yedek şifre belirleme kutusu (isteğe bağlı). */
+const SIFRE_KUTU = `<div id="sifreKutu" class="sifreKutu"><p class="not"><b>Yedek şifre (isteğe bağlı)</b><br>Telefonunuzun tanımı silinirse yöneticiye gitmeden, bu şifreyle yeniden tanımlarsınız.</p>
+  <input id="ySifre" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="4 rakam">
+  <button class="ikincil" id="ySifreTamam">Şifreyi kaydet</button><div class="hata" id="sHata"></div></div>`;
+function sifreKutuBagla() {
+  const d = $("#ySifreTamam"); if (!d) return;
+  const gonder = async () => {
+    const sifre = $("#ySifre").value.trim();
+    if (!/^\d{4,6}$/.test(sifre)) { $("#sHata").textContent = "Şifre 4 ile 6 rakam arasında olmalı."; return; }
+    try { await api("sifre", { token, sifre }); $("#sifreKutu").innerHTML = `<p class="not">✓ Yedek şifreniz kaydedildi. Unutmayın; kimseyle paylaşmayın.</p>`; }
+    catch (e) { $("#sHata").textContent = e.kod ? e.message : "İnternet yok."; }
+  };
+  d.onclick = gonder;
+  $("#ySifre").onkeydown = e => { if (e.key === "Enter") gonder(); };
 }
 
 /* ---------- tanımlama ---------- */
 async function katil(kod, ad) {
   try {
     const j = await api("katil", ad ? { kod, ad } : { kod });
-    token = j.token; try { localStorage.setItem("acbogretmen", token); } catch (e) {}
+    token = j.token; const saklandi = tanimSakla(token);
     $("#kim").textContent = j.ad;
-    kart("✅", "Hazır", `<p class="not">Hoş geldiniz <b>${kacis(j.ad)}</b>. Bu telefon <b>${kacis(j.okul)}</b> için tanımlandı. Artık sınıfta yapacağınız tek şey:</p>${UC_ADIM}<p class="not">Bu sayfayı kapatabilirsiniz.</p>`);
+    if (!saklandi) kart("⚠️", "Tanım saklanamadı", SAKLAMIYOR);
+    else kart("✅", "Hazır", `<p class="not">Hoş geldiniz <b>${kacis(j.ad)}</b>. Bu telefon <b>${kacis(j.okul)}</b> için tanımlandı. Artık sınıfta yapacağınız tek şey:</p>${UC_ADIM}` + SIFRE_KUTU);
+    sifreKutuBagla();
   } catch (e) {
     if (e.kod === 400 && !ad) return adSor(kod);
     if (e.kod === 400) { const h = $("#hata"); if (h) h.textContent = e.message; return; }
@@ -85,7 +155,7 @@ function adSor(kod) {
 
 /* ---------- karekodla açma ---------- */
 async function ac(tahta, n) {
-  if (!token) return tanimsiz();
+  if (!token) return tanimsiz(null, tahta, n);
   const yedek = `<div id="yedek" style="display:none"><p class="not">Tahtanın interneti yok gibi. Tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup bu kodu girin:</p><div class="kod" id="kod"></div></div>
     <button class="ikincil" id="tekrar" style="display:none">Tekrar dene</button>
     <div class="araclar" id="araclar" style="display:none">
@@ -102,12 +172,17 @@ async function ac(tahta, n) {
       <button id="sayBaslat">⏱ Başlat</button>
       <div class="ikili" id="sayKontrol" style="display:none"><button class="ikincil" id="sayEkle">+1 dakika</button><button class="tehlike" id="sayDur">Durdur</button></div>
     </div>
-    <button class="tehlike" id="kilitle" style="display:none">Dersim bitti, tahtayı kilitle</button>`;
+    <button class="tehlike" id="kilitle" style="display:none">Dersim bitti, tahtayı kilitle</button>
+    <div id="sifreYer"></div>`;
   kart("⏳", "Tahta açılıyor…", `<p class="not" id="tahtaAd"></p>` + yedek);
   /* Tahta bazen geç yanıt verir (yeni açılmıştır, okul interneti yavaştır). İlk denemede yanıt gelmezse bir kez daha
      beklenir; yine gelmezse kod gösterilir ama arka planda birkaç kez daha bakılır: tahta bu arada açıldıysa ekran düzelir. */
   let denemeNo = 0;
-  const acildiGoster = () => { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px"; };
+  const acildiGoster = () => { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px";
+    const y = $("#sifreYer"); if (!y || y.innerHTML) return;
+    if (uyariGoster) y.innerHTML = SAKLAMIYOR;
+    else if (sifreYok) { y.innerHTML = `<button class="ikincil kucukDugme" id="sifreAc">🔑 Yedek şifre belirle</button>`; $("#sifreAc").onclick = () => { y.innerHTML = SIFRE_KUTU; sifreKutuBagla(); $("#ySifre").focus(); }; } };
+  let sifreYok = false;
   async function arkadaBak(benim, kalan) {
     if (benim !== denemeNo || kalan <= 0) return;
     await new Promise(r => setTimeout(r, 8000));
@@ -120,13 +195,13 @@ async function ac(tahta, n) {
     $("#simge").textContent = "⏳"; $("#durum").textContent = "Tahta açılıyor…"; $("#tekrar").style.display = "none";
     try {
       let j = await api("ac", { token, tahta, n });
-      $("#tahtaAd").textContent = j.tahta; $("#kod").textContent = j.kod;
+      $("#tahtaAd").textContent = j.tahta; $("#kod").textContent = j.kod; sifreYok = j.sifre === false;
       if (!j.acildi) { $("#durum").textContent = "Tahta geç yanıt veriyor, bekleniyor…"; j = await api("ac", { token, tahta, n }); }
       if (benim !== denemeNo) return;
       if (j.acildi) acildiGoster();
       else { $("#simge").textContent = "⌨️"; $("#durum").textContent = "Tahta yanıt vermedi"; $("#yedek").style.display = ""; $("#tekrar").style.display = ""; arkadaBak(benim, 4); }
     } catch (e) {
-      if (e.kod === 401) { token = null; try { localStorage.removeItem("acbogretmen"); } catch (h) {} return tanimsiz(e.message); }
+      if (e.kod === 401) { token = null; tanimSil(); return tanimsiz(e.message, tahta, n); }
       $("#simge").textContent = e.kod ? "⚠️" : "📵"; $("#durum").textContent = e.kod ? "Açılamadı" : "İnternet yok";
       $("#tahtaAd").textContent = e.kod ? e.message : "Telefonunuzun internetini kontrol edin."; $("#tekrar").style.display = "";
     }
@@ -200,9 +275,10 @@ async function basla() {
   try {
     const j = await api("ben", { token });
     $("#kim").textContent = j.ad;
-    kart("✅", "Hazır", `<p class="not"><b>${kacis(j.ad)}</b> · ${kacis(j.okul)}</p>${UC_ADIM}`);
+    kart("✅", "Hazır", `<p class="not"><b>${kacis(j.ad)}</b> · ${kacis(j.okul)}</p>${UC_ADIM}` + (j.sifre === false ? SIFRE_KUTU : ""));
+    sifreKutuBagla();
   } catch (e) {
-    if (e.kod === 401) { token = null; try { localStorage.removeItem("acbogretmen"); } catch (x) {} return tanimsiz(e.message); }
+    if (e.kod === 401) { token = null; tanimSil(); return tanimsiz(e.message); }
     kart("📵", "İnternet yok", `<p class="not">Telefonunuzun internetini kontrol edip sayfayı yenileyin.</p>`);
   }
 }

@@ -464,7 +464,7 @@ async function ogretmenleriCiz() {
   const zaman = s => s ? new Date(s * 1000).toLocaleDateString("tr-TR") : "—";
   const html = !liste.length ? `<p class="not">Henüz öğretmen tanımlanmadı.</p>` :
     `<table><tr><th>Öğretmen</th><th>Eklendiği gün</th><th>Son kullanım</th><th></th></tr>` +
-    liste.map(o => `<tr><td>${kacis(o.ad)}</td><td>${zaman(o.eklenme)}</td><td>${zaman(o.son)}</td><td><button class="ikincil kucuk" data-o="${o.id}">Sil</button></td></tr>`).join("") + `</table>`;
+    liste.map(o => `<tr><td>${kacis(o.ad)}${o.sifre ? ` <span title="Yedek şifresi var: telefonunun tanımı silinirse kendisi yeniden tanımlar">🔑</span>` : ""}</td><td>${zaman(o.eklenme)}</td><td>${zaman(o.son)}</td><td><button class="ikincil kucuk" data-o="${o.id}">Sil</button></td></tr>`).join("") + `</table>`;
   if (html === ogrSonHtml && kutu.innerHTML) return;
   ogrSonHtml = html; kutu.innerHTML = html;
   kutu.querySelectorAll("[data-o]").forEach(b => b.onclick = () => ikiAdim(b, "ogr" + b.dataset.o, "Emin misiniz?", async () => {
@@ -652,7 +652,7 @@ async function paketIndir() {
 /* ---------- kayıtlar ---------- */
 async function kayitlariGoster() {
   try {
-    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi", acil: "Acil durum yayını başlattı", "sistem-guncelle": "Sistem güncellemesi başlattı", dagit: "Klasör dağıttı", anons: "Sesli duyuru gönderdi" };
+    const k = (await api("kayitlar?gun=7")).kayitlar, ad = { ac: "Açtı", kilitle: "Kilitledi", kapat: "Kapattı", gonder: "Dosya gönderdi", baglanti: "Bağlantı gönderdi", acil: "Acil durum yayını başlattı", "sistem-guncelle": "Sistem güncellemesi başlattı", dagit: "Klasör dağıttı", anons: "Sesli duyuru gönderdi", kurtar: "Yedek şifresiyle telefonunu yeniden tanımladı" };
     $("#kayitlar").innerHTML = !k.length ? `<p class="not">Son 7 günde kayıt yok.</p>` :
       `<table><tr><th>Zaman</th><th>Tahta</th><th>Kim</th><th>İşlem</th></tr>` +
       k.map(x => `<tr><td>${new Date(x.zaman * 1000).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td><td>${kacis(x.tahta)}</td><td>${kacis(x.kim)}</td><td>${ad[x.eylem] || kacis(x.eylem)}</td></tr>`).join("") + `</table>`;
