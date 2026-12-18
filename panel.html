@@ -159,7 +159,8 @@ async function panelGoster() {
     <div class="kart">
       <div class="sira"><button id="ogrEkle" style="padding:14px 18px;font-size:18px">＋ Öğretmen ekle</button><button class="ikincil" id="ogrBaglanti">Bağlantıyla ekle</button></div>
       <p class="not">“Öğretmen ekle” ekranda bir karekod gösterir; öğretmenler telefon kamerasıyla okutup adlarını yazar.</p>
-      <div id="ogrListe"></div>
+      <button class="ac-kapa" id="ogrDugme" style="margin-top:10px" aria-expanded="false">Tanımlı öğretmenler ▾</button>
+      <div id="ogrListe" style="display:none"></div>
     </div>
 
     <button class="ac-kapa" id="digerDugme">Diğer işlemler ▾</button>
@@ -263,6 +264,9 @@ async function panelGoster() {
   let digerAcik = false; try { digerAcik = localStorage.getItem("acbdiger") === "1"; } catch (e) {}
   digerAc(digerAcik);
   $("#digerDugme").onclick = () => { digerAcik = !digerAcik; digerAc(digerAcik); };
+  try { ogrAcik = localStorage.getItem("acbogr") === "1"; } catch (e) {}
+  ogrDugmeCiz();
+  $("#ogrDugme").onclick = () => { ogrAcik = !ogrAcik; try { localStorage.setItem("acbogr", ogrAcik ? "1" : ""); } catch (e) {} ogrDugmeCiz(); };
   $("#hepSec").onclick = () => { tahtalar.forEach(t => secili.add(t.id)); listeCiz(); };
   $("#secimSil").onclick = () => { secili.clear(); listeCiz(); };
   $("#guncelDugme").onclick = () => { const h = guncellenecekler().map(t => t.id); if (h.length) komut("guncelle", undefined, h); };
@@ -457,9 +461,18 @@ async function komut(e, x, hedef) {
 }
 
 /* ---------- öğretmenler ---------- */
+/* Öğretmen listesi uzun olabildiği için kapalı gelir; düğmeyle açılır, tercih hatırlanır. */
+let ogrAcik = false, ogrSayi = null;
+function ogrDugmeCiz() {
+  const d = $("#ogrDugme"), l = $("#ogrListe"); if (!d || !l) return;
+  l.style.display = ogrAcik ? "" : "none"; d.setAttribute("aria-expanded", ogrAcik ? "true" : "false");
+  const kac = ogrSayi === null ? "" : ` (${ogrSayi})`;
+  d.textContent = ogrAcik ? `Tanımlı öğretmenleri gizle${kac} ▴` : `Tanımlı öğretmenler${kac} ▾`;
+}
 async function ogretmenleriCiz() {
   const kutu = $("#ogrListe"); if (!kutu) return;
   let liste; try { liste = (await api("ogretmenler")).ogretmenler; } catch (e) { return; }
+  if (ogrSayi !== liste.length) { ogrSayi = liste.length; ogrDugmeCiz(); }
   if (Object.keys(onay).some(k => k.startsWith("ogr"))) return;
   const zaman = s => s ? new Date(s * 1000).toLocaleDateString("tr-TR") : "—";
   const html = !liste.length ? `<p class="not">Henüz öğretmen tanımlanmadı.</p>` :
