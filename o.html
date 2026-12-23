@@ -23,6 +23,9 @@
   select { width:100%; font:inherit; font-size:20px; padding:14px; border-radius:12px; border:1px solid #2a4660; background:#0f1c28; color:#fff; box-sizing:border-box; margin-bottom:10px; }
   .not.kucuk { font-size:14px; opacity:.8; } .sifreKutu { border-top:1px solid #2a4660; margin-top:16px; padding-top:6px; } .sifreKutu input { margin-bottom:8px; }
   .kucukDugme { font-size:16px; padding:10px; margin-top:14px; opacity:.85; }
+  .onay { margin-top:12px; padding:12px; border:2px solid #d9a441; border-radius:14px; background:#16283a; text-align:center; }
+  .onay img { max-width:100%; max-height:260px; border-radius:10px; display:block; margin:0 auto 8px; background:#fff; }
+  .onayAd { font-size:15px; opacity:.85; margin-bottom:10px; word-break:break-all; } .onay button { margin-top:6px; }
   .araclar { margin-top:18px; text-align:left; } .araclar h3 { font-size:15px; color:#8fa6b8; margin:18px 0 0; font-weight:600; text-transform:uppercase; letter-spacing:.5px; }
   .buyuk { display:block; text-align:center; font-size:21px; font-weight:700; border-radius:12px; padding:16px; color:#fff; background:#2f80c9; margin-top:10px; cursor:pointer; }
   .buyuk.ikincil { background:#2a4660; } .buyuk input { display:none; }
@@ -169,6 +172,8 @@ async function ac(tahta, n, surdur) {
       <h3>Tahtaya gönder</h3>
       <label class="buyuk">📷 Fotoğraf çek<input type="file" id="fCek" accept="image/*" capture="environment"></label>
       <label class="buyuk ikincil">🖼 Dosya seç<input type="file" id="fSec"></label>
+      <div id="onay" class="onay" style="display:none"><img id="onayResim" alt=""><div id="onayAd" class="onayAd"></div>
+        <button id="onayGonder">✓ Tahtaya gönder</button><button class="ikincil" id="onayVazgec">Vazgeç</button></div>
       <button class="ikincil" id="bagAc" style="margin-top:10px">🔗 Bağlantı gönder</button>
       <div id="bagKutu" style="display:none"><input id="bagAdres" inputmode="url" placeholder="https://..." style="margin-top:10px;font-size:18px;text-align:left"><button id="bagGonder" style="margin-top:8px">Tahtada aç</button></div>
       <div id="bilgi"></div>
@@ -240,8 +245,22 @@ async function ac(tahta, n, surdur) {
       bilgi("✓ Tahtaya gönderildi");
     } catch (e) { hataYaz(e); }
   }
-  $("#fCek").onchange = e => { dosyaGonder(e.target.files[0]); e.target.value = ""; };
-  $("#fSec").onchange = e => { dosyaGonder(e.target.files[0]); e.target.value = ""; };
+  /* Seçilen dosya hemen gitmez: önce önizleme gösterilir, öğretmen onaylarsa tahtaya gönderilir. */
+  let bekleyenDosya = null, onizAdres = null;
+  const boyutYaz = b => b >= 1048576 ? (b / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+  const onayKapat = () => { bekleyenDosya = null; if (onizAdres) { URL.revokeObjectURL(onizAdres); onizAdres = null; } $("#onayResim").removeAttribute("src"); $("#onay").style.display = "none"; };
+  function onayGoster(dosya) {
+    if (!dosya) return;
+    onayKapat(); bekleyenDosya = dosya; bilgi("");
+    const r = $("#onayResim"); r.style.display = "none";
+    if (/^image\//i.test(dosya.type)) { onizAdres = URL.createObjectURL(dosya); r.onload = () => { r.style.display = ""; }; r.onerror = () => { r.style.display = "none"; }; r.src = onizAdres; }
+    $("#onayAd").textContent = (dosya.name || "dosya") + " · " + boyutYaz(dosya.size);
+    $("#onay").style.display = ""; $("#onay").scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  $("#onayGonder").onclick = () => { const d = bekleyenDosya; onayKapat(); dosyaGonder(d); };
+  $("#onayVazgec").onclick = () => { onayKapat(); bilgi("Gönderilmedi."); };
+  $("#fCek").onchange = e => { onayGoster(e.target.files[0]); e.target.value = ""; };
+  $("#fSec").onchange = e => { onayGoster(e.target.files[0]); e.target.value = ""; };
   $("#bagAc").onclick = () => { const k = $("#bagKutu"); k.style.display = k.style.display === "none" ? "" : "none"; if (k.style.display === "") $("#bagAdres").focus(); };
   $("#bagGonder").onclick = async () => {
     let url = $("#bagAdres").value.trim();
