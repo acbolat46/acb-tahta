@@ -61,6 +61,13 @@ function tanimSil() {
   try { localStorage.removeItem("acbogretmen"); } catch (e) {}
   try { document.cookie = CEREZ + "=; Max-Age=0; Path=/"; } catch (e) {}
 }
+/* Son açılan tahta hatırlanır: sayfa (ya da tarayıcı) kapatılıp yeniden açılırsa karekod okutmadan araçlara dönülür. */
+function sonYaz(t, n) { try { localStorage.setItem("acbson", JSON.stringify({ t, n, z: Date.now() })); } catch (e) {} }
+function sonSil() { try { localStorage.removeItem("acbson"); } catch (e) {} }
+function sonOku() {
+  try { const j = JSON.parse(localStorage.getItem("acbson") || "null"); if (j && j.t && Date.now() - j.z < 12 * 3600 * 1000) return j; } catch (e) {}
+  return null;
+}
 let token = tanimOku();
 if (token) tanimSakla(token);          // eksik kalan kopya tamamlanır
 
@@ -154,7 +161,7 @@ function adSor(kod) {
 }
 
 /* ---------- karekodla açma ---------- */
-async function ac(tahta, n) {
+async function ac(tahta, n, surdur) {
   if (!token) return tanimsiz(null, tahta, n);
   const yedek = `<div id="yedek" style="display:none"><p class="not">Tahtanın interneti yok gibi. Tahtada <b>İnternet yoksa: kodla aç</b> düğmesine dokunup bu kodu girin:</p><div class="kod" id="kod"></div></div>
     <button class="ikincil" id="tekrar" style="display:none">Tekrar dene</button>
@@ -178,7 +185,7 @@ async function ac(tahta, n) {
   /* Tahta bazen geç yanıt verir (yeni açılmıştır, okul interneti yavaştır). İlk denemede yanıt gelmezse bir kez daha
      beklenir; yine gelmezse kod gösterilir ama arka planda birkaç kez daha bakılır: tahta bu arada açıldıysa ekran düzelir. */
   let denemeNo = 0;
-  const acildiGoster = () => { $("#simge").textContent = "✅"; $("#durum").textContent = "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px";
+  const acildiGoster = () => { sonYaz(tahta, n); $("#simge").textContent = "✅"; $("#durum").textContent = surdur ? "Tahta açık" : "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px";
     const y = $("#sifreYer"); if (!y || y.innerHTML) return;
     if (uyariGoster) y.innerHTML = SAKLAMIYOR;
     else if (sifreYok) { y.innerHTML = `<button class="ikincil kucukDugme" id="sifreAc">🔑 Yedek şifre belirle</button>`; $("#sifreAc").onclick = () => { y.innerHTML = SIFRE_KUTU; sifreKutuBagla(); $("#ySifre").focus(); }; } };
@@ -259,11 +266,12 @@ async function ac(tahta, n) {
   $("#kilitle").onclick = async () => {
     try {
       const j = await api("kilitle", { token, tahta, n });
-      if (j.kilitlendi) { $("#simge").textContent = "🔒"; $("#durum").textContent = "Tahta kilitlendi"; $("#kilitle").style.display = "none"; $("#araclar").style.display = "none"; }
+      if (j.kilitlendi) { sonSil(); $("#simge").textContent = "🔒"; $("#durum").textContent = "Tahta kilitlendi"; $("#kilitle").style.display = "none"; $("#araclar").style.display = "none"; }
       else $("#tahtaAd").textContent = "Kilitlenemedi; tahta yanıt vermedi.";
     } catch (e) { $("#tahtaAd").textContent = e.message; }
   };
-  dene();
+  if (surdur) { $("#tahtaAd").textContent = surdur.tahta; sifreYok = surdur.sifre === false; acildiGoster(); }
+  else dene();
 }
 
 /* ---------- başlangıç ---------- */
@@ -275,6 +283,11 @@ async function basla() {
   try {
     const j = await api("ben", { token });
     $("#kim").textContent = j.ad;
+    const son = sonOku();
+    if (son) {                                   // az önce açtığı tahta hâlâ açıksa araçlara dön
+      try { const d = await api("durum", { token, tahta: son.t }); if (d.benim) return ac(son.t, son.n, d); } catch (e) {}
+      sonSil();
+    }
     kart("✅", "Hazır", `<p class="not"><b>${kacis(j.ad)}</b> · ${kacis(j.okul)}</p>${UC_ADIM}` + (j.sifre === false ? SIFRE_KUTU : ""));
     sifreKutuBagla();
   } catch (e) {
