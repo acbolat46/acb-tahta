@@ -3,6 +3,8 @@
 BURASI="$(dirname "$(readlink -f "$0")")"
 cd "$BURASI" || exit 1
 
+# Komut var mı ve yönetici yetkisi alabiliyor mu (sahibi root, setuid izni duruyor)?
+yetkili() { local y; y="$(command -v "$1")" && [ "$(stat -L -c %u "$y")" = "0" ] && [ -u "$y" ]; }
 bitir() { echo; read -r -p "Pencereyi kapatmak için Enter'a basın..." _; }
 
 # 1) Zaten bir uçbirim penceresindeysek doğrudan kur
@@ -10,9 +12,22 @@ if [ -t 0 ] && [ -t 1 ]; then
   echo "=== ACB Tahta kurulumu ==="
   echo "Yönetici parolası sorulacak (yazarken görünmez)."
   echo
-  sudo bash kur.sh
+  # Bazı tahtalarda sudo dosyasının izni bozulmuş oluyor; o zaman aynı işi pkexec yapar.
+  if yetkili sudo; then sudo bash "$BURASI/kur.sh"
+  elif yetkili pkexec; then pkexec bash "$BURASI/kur.sh"
+  else
+    echo "KURULUM YAPILAMADI: Bu tahtada Pardus'un yönetici komutları (sudo, pkexec) bozulmuş."
+    echo "Sorun ACB Tahta'dan değil, tahtanın sisteminden kaynaklanıyor; Pardus'un onarılması gerekir."
+    bitir; exit 1
+  fi
+  KOD=$?
+  if [ $KOD -ne 0 ]; then
+    echo
+    echo "!!! Kurulum tamamlanmadı. Birkaç dakika sonra \"ACB Tahta Kur\"a yeniden tıklayın."
+    echo "    Yine olmazsa bu ekranın fotoğrafını bilgi@acbtahta.com adresine gönderin."
+  fi
   bitir
-  exit 0
+  exit $KOD
 fi
 
 # 2) Uçbirim yoksa bir uçbirim penceresi açıp kendimizi orada çalıştır
