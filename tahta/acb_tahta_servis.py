@@ -5,7 +5,7 @@ import subprocess, shlex, shutil, stat, struct, pwd, urllib.request, urllib.pars
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.11.0"
+SURUM = "0.12.0"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -218,17 +218,26 @@ def _saat(gun, s):
     return datetime(gun.year, gun.month, gun.day, int(h), int(m))
 
 
+def gunun_saatleri(program, gun):
+    """O günün (dersler, kapanış saati). Saatleri farklı bir günse (ör. Cuma) o güne özel program geçerlidir."""
+    oz = (program.get("oz") or {}).get(str(gun.isoweekday()))
+    if isinstance(oz, dict) and oz.get("d"):
+        return oz["d"], oz.get("kp") or program.get("kp")
+    return program.get("d", []), program.get("kp")
+
+
 def olaylar(program, gun):
     """O güne ait (an, tür) listesi. tür: 'kilit' (ders bitişi) | 'kapat' (kapanış saati)"""
     o = []
     if not program:
         return o
     try:
+        dersler, kapanis = gunun_saatleri(program, gun)
         if program.get("tk") and gun.isoweekday() in program.get("g", []):
-            for d in program.get("d", []):
+            for d in dersler:
                 o.append((_saat(gun, d[1]), "kilit"))
-        if program.get("kp"):
-            o.append((_saat(gun, program["kp"]), "kapat"))
+        if kapanis:
+            o.append((_saat(gun, kapanis), "kapat"))
     except Exception:
         return []
     return sorted(o)
@@ -239,7 +248,7 @@ def ders_bilgisi(program, simdi):
     try:
         if not program or simdi.isoweekday() not in program.get("g", []):
             return None
-        dersler = sorted((_saat(simdi, x[0]), _saat(simdi, x[1])) for x in program.get("d", []))
+        dersler = sorted((_saat(simdi, x[0]), _saat(simdi, x[1])) for x in gunun_saatleri(program, simdi)[0])
         for bas, bit in dersler:
             if bas <= simdi < bit:
                 return {"t": "biter", "an": int(bit.timestamp())}

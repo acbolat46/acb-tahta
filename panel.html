@@ -210,6 +210,8 @@ async function panelGoster() {
         <label>Günler</label><div class="secenek" id="gunler"></div>
         <label style="display:flex;gap:8px;align-items:center;color:var(--yazi)"><input type="checkbox" id="tk"> Her ders bitiminde tahtaları kilitle</label>
         <label>Tahtaları şu saatte kapat (boş bırakılabilir)</label><input type="time" id="kp">
+        <div id="ozGunler"></div>
+        <button class="ikincil" id="ozEkle" style="margin-top:12px">＋ Saatleri farklı gün ekle (ör. Cuma)</button>
         <div style="margin-top:12px"><button id="programKaydet">Programı kaydet</button></div>
       </div></div>
       <div><h2>Tahtalara kurulum</h2><div class="kart">
@@ -278,7 +280,7 @@ async function panelGoster() {
   $("#dosyaGonder").onclick = () => dosyaGonder($("#dosya").files[0], "dosya");
   $("#gorselGonder").onclick = gorselGonder;
   $("#gorselKaldir").onclick = () => gorselYaz(null);
-  $("#programKaydet").onclick = programKaydet;
+  $("#programKaydet").onclick = programKaydet; $("#ozEkle").onclick = ozEkle;
   $("#paketIndir").onclick = paketIndir;
   $("#kayitGoster").onclick = kayitlariGoster;
   $("#sayBaslat").onclick = () => { const dk = parseFloat($("#sayDk").value.trim().replace(",", ".")); if (!(dk > 0 && dk <= 240)) return bildir("Süre 1 ile 240 dakika arasında olmalı"); komut("sayac", { sn: Math.round(dk * 60), tam: true }); };
@@ -626,23 +628,62 @@ async function panoEkle() {
 }
 
 /* ---------- ders saatleri ---------- */
+const GUN_ADI = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
+const DERS_YAZI = d => (d || []).map(x => x.join("-")).join("\n");
+/** Saatleri öbür günlerden farklı olan bir gün için kutu (ör. Cuma). */
+function ozCiz(gun, d, kp) {
+  const k = document.createElement("div"); k.className = "ozGun"; k.style.cssText = "margin-top:14px;padding:12px;border:1px solid var(--cizgi, #8884);border-radius:12px";
+  k.innerHTML = `<label style="margin-top:0">Saatleri farklı olan gün</label><select class="ozSec">${GUN_ADI.map((g, i) => `<option value="${i + 1}" ${i + 1 === gun ? "selected" : ""}>${g}</option>`).join("")}</select>
+    <label>O günün dersleri</label><textarea class="ozDers"></textarea>
+    <label>O gün kapanış saati (boşsa öbür günlerle aynı)</label><input type="time" class="ozKp">
+    <button class="ikincil ozSil" style="margin-top:10px">Bu günü kaldır</button>`;
+  k.querySelector(".ozDers").value = DERS_YAZI(d); k.querySelector(".ozKp").value = kp || "";
+  k.querySelector(".ozSil").onclick = () => k.remove();
+  $("#ozGunler").appendChild(k);
+}
+function ozEkle() {
+  const var_ = Array.from(document.querySelectorAll(".ozSec"), s => +s.value), gun = [5, 1, 2, 3, 4, 6, 7].find(g => !var_.includes(g));
+  if (!gun) return;
+  ozCiz(gun, null, ""); const t = document.querySelector("#ozGunler .ozGun:last-child .ozDers");
+  t.value = $("#dersler").value; t.focus();                // normal saatlerle dolu gelir; yalnızca değişenler düzeltilir
+}
 async function programYukle() {
   try {
     const v = (await api("program")).program; if (!v) return;
-    $("#dersler").value = (v.d || []).map(d => d.join("-")).join("\n");
+    $("#dersler").value = DERS_YAZI(v.d);
     document.querySelectorAll("#gunler input").forEach(c => c.checked = (v.g || []).includes(+c.value));
     $("#tk").checked = !!v.tk; $("#kp").value = v.kp || "";
+    $("#ozGunler").innerHTML = ""; for (const g of Object.keys(v.oz || {}).sort()) ozCiz(+g, v.oz[g].d, v.oz[g].kp);
   } catch (e) {}
 }
-async function programKaydet() {
+/** "08:30-09:10" satırlarını okur; hatalıysa açıklamasıyla hata verir. */
+function dersleriOku(yazi, ek) {
   const d = [];
-  for (const satir of $("#dersler").value.split("\n").map(s => s.trim()).filter(Boolean)) {
-    const m = satir.match(/^(\d{1,2})[:.](\d{2})\s*-\s*(\d{1,2})[:.](\d{2})$/);
-    if (!m) return bildir("Anlaşılmayan satır: " + satir);
-    d.push([m[1].padStart(2, "0") + ":" + m[2], m[3].padStart(2, "0") + ":" + m[4]]);
+  for (const satir of yazi.split("\n").map(s => s.trim()).filter(Boolean)) {
+    const m = satir.match(/^(\d{1,2})[:.](\d{2})\s*[-–]\s*(\d{1,2})[:.](\d{2})$/);
+    if (!m) throw new Error(ek + "Anlaşılmayan satır: " + satir);
+    const a = m[1].padStart(2, "0") + ":" + m[2], b = m[3].padStart(2, "0") + ":" + m[4];
+    if (b <= a) throw new Error(ek + "Dersin bitişi başlangıcından sonra olmalı: " + satir);
+    d.push([a, b]);
   }
-  try { await api("program", { g: Array.from(document.querySelectorAll("#gunler input:checked"), c => +c.value), d, tk: $("#tk").checked, kp: $("#kp").value || "" }); bildir("Program kaydedildi"); }
-  catch (e) { bildir(e.message); }
+  return d;
+}
+async function programKaydet() {
+  try {
+    const g = Array.from(document.querySelectorAll("#gunler input:checked"), c => +c.value), d = dersleriOku($("#dersler").value, ""), oz = {};
+    for (const k of document.querySelectorAll(".ozGun")) {
+      const gun = +k.querySelector(".ozSec").value, ad = GUN_ADI[gun - 1];
+      if (oz[gun]) throw new Error(ad + " iki kez eklenmiş. Birini kaldırın.");
+      if (!g.includes(gun)) throw new Error(ad + " için ayrı saat girdiniz ama Günler bölümünde seçili değil.");
+      const od = dersleriOku(k.querySelector(".ozDers").value, ad + " — ");
+      if (!od.length) throw new Error(ad + " için ders saatlerini yazın ya da o günü kaldırın.");
+      oz[gun] = { d: od, kp: k.querySelector(".ozKp").value || "" };
+    }
+    const j = await api("program", { g, d, tk: $("#tk").checked, kp: $("#kp").value || "", oz });
+    const kayit = Object.keys(oz).length && !(j.program || {}).oz;
+    const eski = Object.keys(oz).length ? tahtalar.filter(t => surumKarsilastir(t.v, "0.12.0") < 0).length : 0;
+    bildir(kayit ? "Program kaydedildi, ama sunucu eski olduğu için farklı günler kaydedilemedi." : eski ? `Program kaydedildi. ${eski} tahta güncellenene kadar her gün normal saatleri uygular.` : "Program kaydedildi");
+  } catch (e) { bildir(e.message); }
 }
 
 /* ---------- kurulum paketi ---------- */
