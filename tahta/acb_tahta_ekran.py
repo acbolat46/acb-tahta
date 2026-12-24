@@ -13,7 +13,7 @@ try:
 except ImportError:
     qrcode = None
 
-SURUM = "0.10.2"
+SURUM = "0.11.0"
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
 
 
@@ -219,7 +219,8 @@ def oynaticilari_duraklat():
 
 
 # ---------- sesli duyuru (anons) ----------
-ANONS = {"no": 0, "iptal": 0, "surec": None, "eski": None}     # eski: anonstan önceki (sessiz mi, ses düzeyi)
+ANONS = {"no": 0, "iptal": 0, "surec": None, "eski": None, "duran": [], "suren": ""}
+# eski: anonstan önceki (sessiz mi, ses düzeyi) · duran: anons için duraklatılan oynatıcılar · suren: o an çalan (anons|uyari)
 
 
 def _c(komut, sure=4):
@@ -289,10 +290,15 @@ def _oynat(dosya, benim):
     return False
 
 
-def anons_cal(yol, yinele, kilitli_mi):
+def anons_cal(yol, yinele, kilitli_mi, uyari=False):
     """Sesli duyuru: çalan video/ses duraklatılır, tahtanın sesi kısıksa geçici olarak açılır, uyarı zili ve anons çalınır,
-    sonra ses ayarı eski hâline döner ve (tahta açıksa) duraklatılanlar sürdürülür."""
+    sonra ses ayarı eski hâline döner ve (tahta açıksa) duraklatılanlar sürdürülür.
+    uyari=True: öğretmenin kısa sesli uyarısı; zil çalınmaz, bir kez okunur, ses yalnızca çok kısıksa açılır."""
+    if uyari and ANONS["suren"] == "anons":
+        return                                   # idarenin duyurusu bölünmez
     ANONS["no"] += 1
+    ANONS["suren"] = "uyari" if uyari else "anons"
+    alt, hedef = (40, "55%") if uyari else (70, "80%")
     benim = ANONS["no"]
 
     def gecerli():
@@ -304,6 +310,8 @@ def anons_cal(yol, yinele, kilitli_mi):
             calan = calan_oynaticilar()
             for ad in calan:
                 oynaticiya(ad, "Pause")
+                if ad not in ANONS["duran"]:
+                    ANONS["duran"].append(ad)
             if pactl:
                 if ANONS["eski"] is None:        # art arda anonslarda ilk andaki ayar saklanır, en sonda ona dönülür
                     m = re.search(r"(\d+)%", _c(["pactl", "get-sink-volume", "@DEFAULT_SINK@"]))
@@ -311,9 +319,10 @@ def anons_cal(yol, yinele, kilitli_mi):
                 sessiz, duzey = ANONS["eski"]
                 if sessiz:
                     _calistir(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"], 3)
-                if duzey is not None and duzey < 70:
-                    _calistir(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "80%"], 3)
-            for k, dosya in enumerate([zil_dosyasi()] + [yol] * max(1, min(int(yinele), 3))):
+                if duzey is not None and duzey < alt:
+                    _calistir(["pactl", "set-sink-volume", "@DEFAULT_SINK@", hedef], 3)
+            sira = [yol] if uyari else [zil_dosyasi()] + [yol] * max(1, min(int(yinele), 3))
+            for k, dosya in enumerate(sira):
                 if not gecerli():
                     break
                 if k >= 2:
@@ -326,13 +335,14 @@ def anons_cal(yol, yinele, kilitli_mi):
         finally:
             if benim == ANONS["no"]:             # yeni bir anons başlamadıysa ses ayarı eski hâline döner
                 eski, ANONS["eski"] = ANONS["eski"], None
+                duran, ANONS["duran"], ANONS["suren"] = ANONS["duran"], [], ""
                 if pactl and eski:
-                    if eski[1] is not None and eski[1] < 70:
+                    if eski[1] is not None and eski[1] < 70:     # değişmediyse aynı düzeyi yeniden yazmak zararsızdır
                         _calistir(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % eski[1]], 3)
                     if eski[0]:
                         _calistir(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"], 3)
                 if not kilitli_mi():
-                    for ad in calan:
+                    for ad in duran:
                         oynaticiya(ad, "Play")
     threading.Thread(target=is_, daemon=True).start()
 
@@ -739,6 +749,7 @@ class Ekran:
                 self.oynatici_baslat(dict(y, p=d.get("p", "")))
 
         self.sayac_guncelle()
+        self.uyari_guncelle()
         self.duyuru_guncelle()
         self.sistem_guncelle_goster()
         self.e_ders.set_text(self.ust_serit_yazisi())
@@ -837,6 +848,15 @@ class Ekran:
                 return
             except Exception:
                 continue
+
+    def uyari_guncelle(self):
+        """Öğretmenin telefonundan seçtiği kısa sesli uyarı: ekranda bir şey açılmaz, ders bölünmez."""
+        u = self.durum.get("uyari") or {}
+        if not u.get("id") or u["id"] == getattr(self, "uyari_no", None):
+            return
+        self.uyari_no = u["id"]
+        if time.time() < u.get("bitis", 0) and not self.durum.get("k", True) and os.path.exists(str(u.get("yol", ""))):
+            anons_cal(str(u["yol"]), 1, lambda: bool(self.durum.get("k", True)), uyari=True)
 
     def duyuru_guncelle(self):
         dy = self.durum.get("duyuru")

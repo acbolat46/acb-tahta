@@ -5,7 +5,7 @@ import subprocess, shlex, shutil, stat, struct, pwd, urllib.request, urllib.pars
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SURUM = "0.10.2"
+SURUM = "0.11.0"
 AYAR = os.environ.get("ACB_AYAR", "/etc/acb-tahta/ayar.json")
 VERI = os.environ.get("ACB_VERI", "/var/lib/acb-tahta")
 SOKET = os.environ.get("ACB_SOKET", "/run/acb-tahta/soket")
@@ -312,6 +312,7 @@ class Servis:
         self.qr_zaman = time.time()
         self.yn = secrets.token_hex(8)           # yönetici komutları için tek kullanımlık sayı
         self.oturum = None                       # tahtayı açan karekodun sayısı
+        self.uyari = None                        # öğretmenin sesli uyarısı: {"id", "yol", "bitis"}
         self.sayac = None                        # geri sayım: {"id", "bitis", "tam", "kim"}
         self.duyuru = None                       # {"id", "metin", "acil", "bitis"}
         self.pano_sn = 10                        # teneffüs panosu: her görselin ekranda kalma süresi
@@ -565,6 +566,26 @@ class Servis:
         self.duyuru = d
         self.yayinla()
 
+    def uyari_hazirla(self, x, n):
+        """Öğretmenin seçtiği hazır sesli uyarı. Ses ilk kullanımda iner, sonra tahtada kalır."""
+        try:
+            sha, basla = str(x.get("sha", "")), time.time()
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                raise ValueError("geçersiz özet")
+            dizin = f"{VERI}/gorsel"
+            os.makedirs(dizin, exist_ok=True)
+            yol = f"{dizin}/uyari-{sha[:16]}.wav"
+            if not os.path.exists(yol):
+                self.m_dosya(x.get("fid"), sha, yol)
+                os.chmod(yol, 0o644)
+            if self.kilitli or self.oturum != n or time.time() - basla > 15:
+                return                           # bu arada ders bitti ya da internet çok yavaş: geç kalan uyarı çalınmaz
+            gunluk("Sesli uyarı -", x.get("kim", ""))
+            self.uyari = {"id": secrets.token_hex(4), "yol": yol, "bitis": time.time() + 6}
+            self.yayinla()
+        except Exception as h:
+            gunluk("Sesli uyarı çalınamadı:", h)
+
     def m_dosya(self, fid, sha, hedef):
         """Sunucudaki dosyayı diske indirir, özetini doğrular."""
         if not re.fullmatch(r"[\w\-]{1,80}", str(fid)):
@@ -698,6 +719,8 @@ class Servis:
                     self.is_ekle({"tur": "baglanti", "url": str(x["url"])})
                 elif e in ("sayac", "sayac-dur", "sayac-ekle"):
                     self.sayac_komutu(e, x, x["kim"])
+                elif e == "uyari" and x.get("fid"):
+                    threading.Thread(target=self.uyari_hazirla, args=(x, n), daemon=True).start()
             return
         if e in YONETICI_KOMUTLARI:
             if not self.etkin() and e not in ("yenile", "guncelle"):
@@ -902,7 +925,7 @@ class Servis:
                 "qr": (f"{self.a['p'].rstrip('/')}/o.html" if self.merkez else self.a["p"]) + f"#t={self.tid}&n={self.qr[0]}",
                 "bekle": max(0, int(self.bekle - time.time())),
                 "gorsel": self.gorsel["kilit"], "duvar": self.gorsel["duvar"],
-                "yayin": self.yayin, "isler": self.isler, "sayac": self.sayac, "duyuru": self.duyuru,
+                "yayin": self.yayin, "isler": self.isler, "sayac": self.sayac, "uyari": self.uyari, "duyuru": self.duyuru,
                 "pano": {"sn": self.pano_sn, "liste": self.pano}, "ders": self.son_ders, "sistem": self.sg_suruyor()}
 
     def yayinla(self):
@@ -945,6 +968,7 @@ class Servis:
         self.yayinla()
 
     def kilitle(self):
+        self.uyari = None
         if self.sayac and self.sayac.get("kim"):
             self.sayac = None                    # öğretmenin başlattığı sayaç, tahta kilitlenince biter
         self.kilitli = True

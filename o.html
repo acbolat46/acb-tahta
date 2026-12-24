@@ -23,6 +23,8 @@
   select { width:100%; font:inherit; font-size:20px; padding:14px; border-radius:12px; border:1px solid #2a4660; background:#0f1c28; color:#fff; box-sizing:border-box; margin-bottom:10px; }
   .not.kucuk { font-size:14px; opacity:.8; } .sifreKutu { border-top:1px solid #2a4660; margin-top:16px; padding-top:6px; } .sifreKutu input { margin-bottom:8px; }
   .kucukDugme { font-size:16px; padding:10px; margin-top:14px; opacity:.85; }
+  .uyarilar { display:grid; gap:8px; margin-top:8px; } .uyarilar button { margin:0; padding:14px 12px; font-size:17px; text-align:left; background:#2a4660; }
+  .uyarilar button:disabled, #uyariAc:disabled { opacity:.45; } .uyariBilgi { min-height:22px; margin-top:8px; font-size:15px; color:#9fd3a6; }
   .onay { margin-top:12px; padding:12px; border:2px solid #d9a441; border-radius:14px; background:#16283a; text-align:center; }
   .onay img { max-width:100%; max-height:260px; border-radius:10px; display:block; margin:0 auto 8px; background:#fff; }
   .onayAd { font-size:15px; opacity:.85; margin-bottom:10px; word-break:break-all; } .onay button { margin-top:6px; }
@@ -177,6 +179,9 @@ async function ac(tahta, n, surdur) {
       <button class="ikincil" id="bagAc" style="margin-top:10px">🔗 Bağlantı gönder</button>
       <div id="bagKutu" style="display:none"><input id="bagAdres" inputmode="url" placeholder="https://..." style="margin-top:10px;font-size:18px;text-align:left"><button id="bagGonder" style="margin-top:8px">Tahtada aç</button></div>
       <div id="bilgi"></div>
+      <div id="uyariBolum" style="display:none"><h3>Sınıfa seslen</h3>
+        <button class="ikincil" id="uyariAc" aria-expanded="false">📣 Sesli uyarı ▾</button>
+        <div class="uyarilar" id="uyarilar" style="display:none"></div><div id="uyariBilgi" class="uyariBilgi"></div></div>
       <h3>Geri sayım</h3>
       <div class="sureler" id="sureler">${[1, 2, 5, 10, 15, 20, 30, 40].map(x => `<button data-dk="${x}">${x} dk</button>`).join("")}</div>
       <input id="ozelDk" inputmode="numeric" placeholder="Başka süre (dakika)" style="margin-top:8px;font-size:18px">
@@ -190,7 +195,7 @@ async function ac(tahta, n, surdur) {
   /* Tahta bazen geç yanıt verir (yeni açılmıştır, okul interneti yavaştır). İlk denemede yanıt gelmezse bir kez daha
      beklenir; yine gelmezse kod gösterilir ama arka planda birkaç kez daha bakılır: tahta bu arada açıldıysa ekran düzelir. */
   let denemeNo = 0;
-  const acildiGoster = () => { sonYaz(tahta, n); $("#simge").textContent = "✅"; $("#durum").textContent = surdur ? "Tahta açık" : "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px";
+  const acildiGoster = () => { sonYaz(tahta, n); $("#simge").textContent = "✅"; $("#durum").textContent = surdur ? "Tahta açık" : "Tahta açıldı"; $("#yedek").style.display = "none"; $("#tekrar").style.display = "none"; $("#kilitle").style.display = ""; $("#araclar").style.display = ""; $("#simge").style.fontSize = "54px"; uyarilariGetir();
     const y = $("#sifreYer"); if (!y || y.innerHTML) return;
     if (uyariGoster) y.innerHTML = SAKLAMIYOR;
     else if (sifreYok) { y.innerHTML = `<button class="ikincil kucukDugme" id="sifreAc">🔑 Yedek şifre belirle</button>`; $("#sifreAc").onclick = () => { y.innerHTML = SIFRE_KUTU; sifreKutuBagla(); $("#ySifre").focus(); }; } };
@@ -261,6 +266,25 @@ async function ac(tahta, n, surdur) {
   $("#onayVazgec").onclick = () => { onayKapat(); bilgi("Gönderilmedi."); };
   $("#fCek").onchange = e => { onayGoster(e.target.files[0]); e.target.value = ""; };
   $("#fSec").onchange = e => { onayGoster(e.target.files[0]); e.target.value = ""; };
+  /* Sesli uyarılar: liste sunucudan gelir (yeni ses eklenince sayfa değişmez). Dokununca tahta söyler. */
+  $("#uyariAc").onclick = () => { const k = $("#uyarilar"), ac = k.style.display === "none"; k.style.display = ac ? "" : "none"; $("#uyariAc").textContent = "📣 Sesli uyarı " + (ac ? "▴" : "▾"); $("#uyariAc").setAttribute("aria-expanded", ac); };
+  let uyariGeldi = false;
+  async function uyarilariGetir() {
+    if (uyariGeldi) return; uyariGeldi = true;
+    let j; try { j = await api("uyarilar", { token, tahta }); } catch (e) { uyariGeldi = false; return; }
+    if (!j.liste || !j.liste.length || !$("#uyariBolum")) return;
+    $("#uyariBolum").style.display = "";
+    if (j.eski) { $("#uyariAc").disabled = true; $("#uyariBilgi").textContent = "Bu tahtanın programı güncellenince açılır."; return; }
+    $("#uyarilar").innerHTML = j.liste.map(u => `<button data-k="${kacis(u.k)}">${kacis(u.ad)}</button>`).join("");
+    const dugmeler = [...document.querySelectorAll("#uyarilar button")];
+    dugmeler.forEach(b => b.onclick = async () => {
+      dugmeler.forEach(x => x.disabled = true); $("#uyariBilgi").textContent = "Gönderiliyor…";
+      let bekle = 5000;
+      try { await api("komut", { token, tahta, n, e: "uyari", x: { k: b.dataset.k } }); $("#uyariBilgi").textContent = "✓ Tahta söylüyor: " + b.textContent; }
+      catch (e) { $("#uyariBilgi").textContent = e.kod ? e.message : "İnternet yok. Telefonunuzun internetini kontrol edin."; bekle = 1500; }
+      setTimeout(() => dugmeler.forEach(x => x.disabled = false), bekle);
+    });
+  }
   $("#bagAc").onclick = () => { const k = $("#bagKutu"); k.style.display = k.style.display === "none" ? "" : "none"; if (k.style.display === "") $("#bagAdres").focus(); };
   $("#bagGonder").onclick = async () => {
     let url = $("#bagAdres").value.trim();
